@@ -1,0 +1,1059 @@
+{
+ "run_id": "20261129-192727-8c8b",
+ "started_utc": "2026-11-29T19:27:27Z",
+ "data_source": "real",
+ "request": {
+  "from_lat": 54.36456,
+  "from_lon": 10.89844,
+  "to_lat": 54.66748,
+  "to_lon": 11.97235,
+  "settings": {
+   "speed_kn": 11.0,
+   "draft_m": 5.5,
+   "margin_m": 1.0,
+   "zones": "block",
+   "land_buffer_m": 300.0,
+   "zone_buffer_m": 500.0,
+   "passage_land_buffer_m": 50.0,
+   "passage_zone_buffer_m": 100.0,
+   "penalty_factor": 10.0,
+   "wind_farms": "block",
+   "turbine_radius_m": 500.0,
+   "weather": "show",
+   "departure": "2026-11-29T19:24:00+00:00",
+   "wind_limit_bft": 8,
+   "waves_limit_m": 4.0,
+   "gust_limit_bft": 10,
+   "air_draught_m": 28.0,
+   "profile": "coaster",
+   "departure_window_h": 12
+  }
+ },
+ "models": {
+  "appraisal": "qwen2.5:7b",
+  "planner": "qwen2.5:7b",
+  "explainer": "qwen2.5:7b"
+ },
+ "limits": {
+  "run_seconds": 180,
+  "max_candidates": 5
+ },
+ "steps": [
+  {
+   "agent": "appraisal",
+   "kind": "llm",
+   "model": "qwen2.5:7b",
+   "input": {
+    "from": [
+     54.36456,
+     10.89844
+    ],
+    "to": [
+     54.66748,
+     11.97235
+    ],
+    "profile": "coaster",
+    "departure_utc": "2026-11-29T19:24Z"
+   },
+   "tool_calls": [
+    {
+     "name": "get_vessel_profile",
+     "args": {
+      "profile": "coaster"
+     },
+     "seconds": 0.95,
+     "result": "{\"profile\": \"Coaster (small cargo ship)\", \"draft_m\": 5.5, \"margin_m\": 1.0, \"squat_m\": 0.91, \"required_depth_m\": 7.41, \"air_draught_m\": 28.0, \"speed_kn\": 11.0, \"wind_limit_bft\": 8, \"waves_limit_m\": 4.0, \"gust_limit_bft\": 10, \"rule_status\": {\"R-AIR-01\": \"pass\", \"R-UKC-02\": \"pass\"}}"
+    },
+    {
+     "name": "get_route_area",
+     "args": {
+      "from": [
+       54.36456,
+       10.89844
+      ],
+      "to": [
+       54.66748,
+       11.97235
+      ],
+      "profile": "coaster",
+      "departure_utc": "2026-11-29T19:24Z"
+     },
+     "seconds": 0.0,
+     "result": "{\"start\": \"Heiligenhafen\", \"destination\": \"54.67\\u00b0 N, 11.97\\u00b0 E\", \"straight_line_km\": 77.88, \"shortest_water_route_km\": 107.13, \"eta_text\": \"5 h 16 min\", \"via\": [], \"narrow_passages_used\": [], \"detour_side\": \"south\", \"rule_status\": {\"R-COLREG-09\": \"pass\", \"R-AREA-01\": \"pass\", \"R-CONT-01\": \"pass\"}}"
+    },
+    {
+     "name": "get_weather_along_route",
+     "args": {
+      "from": [
+       54.36456,
+       10.89844
+      ],
+      "to": [
+       54.66748,
+       11.97235
+      ],
+      "profile": "coaster",
+      "departure_utc": "2026-11-29T19:24Z"
+     },
+     "seconds": 0.0,
+     "result": "{\"departure_utc\": \"2026-11-29T19:24Z\", \"forecast_start_utc\": \"2026-11-29T00:00Z\", \"forecast_end_utc\": \"2026-12-02T23:00Z\", \"legs\": 36, \"worst\": {\"leg\": 20, \"time_utc\": \"2026-11-29T22:14Z\", \"wind_bft\": 5, \"gust_bft\": 6, \"waves_m\": 0.78, \"status\": \"yellow\"}, \"rough_legs\": 0, \"no_forecast_legs\": 0, \"limits\": {\"wind_limit_bft\": 8, \"waves_limit_m\": 4.0, \"caution_from_bft\": 5, \"caution_waves_m\": 1.0}, \"source\": \"Open-Meteo.com Forecast + Marine (CC BY 4.0)\", \"note\": null, \"forecast_covers_whole_trip\": true, \"wind_above_limit_somewhere\": false, \"rule_status\": {\"R-WX-01\": \"warn\", \"R-WX-02\": \"pass\", \"R-WX-03\": \"pass\", \"R-WX-04\": \"pass\"}}"
+    },
+    {
+     "name": "get_zones_near_route",
+     "args": {
+      "from": [
+       54.36456,
+       10.89844
+      ],
+      "to": [
+       54.66748,
+       11.97235
+      ],
+      "profile": "coaster",
+      "departure_utc": "2026-11-29T19:24Z"
+     },
+     "seconds": 0.0,
+     "result": "{\"zones_avoided\": [], \"zones_crossed\": [], \"wind_farms_avoided\": [], \"wind_farms_crossed\": [], \"exercise_areas_crossed\": [\"Schutzbereich\"], \"nearest_zone\": \"Sperrgebiet Marienleuchte\", \"nearest_zone_km\": 0.6, \"rule_status\": {\"R-ZONE-01\": \"pass\", \"R-ZONE-02\": \"pass\", \"R-ZONE-03\": \"warn\", \"R-WIND-01\": \"pass\", \"R-BUF-01\": \"pass\", \"R-BUF-02\": \"pass\"}}"
+    },
+    {
+     "name": "get_depth_situation",
+     "args": {
+      "from": [
+       54.36456,
+       10.89844
+      ],
+      "to": [
+       54.66748,
+       11.97235
+      ],
+      "profile": "coaster",
+      "departure_utc": "2026-11-29T19:24Z"
+     },
+     "seconds": 0.0,
+     "result": "{\"min_depth_m\": 7.5, \"required_depth_m\": 7.41, \"ukc_m\": 2.0, \"spare_over_required_m\": 0.1, \"min_depth_at\": [54.43979, 10.91672], \"depth_rule_extra_km\": 21.86, \"enough_depth_everywhere\": true, \"rule_status\": {\"R-UKC-01\": \"pass\", \"R-UKC-02\": \"pass\", \"R-UKC-03\": \"warn\"}}"
+    }
+   ],
+   "llm_calls": 3,
+   "retries": 1,
+   "problems": [
+    [
+     "numbers not in your input or tool results: 0.09 (use only numbers from them)"
+    ]
+   ],
+   "output": {
+    "draft_m": 5.5,
+    "required_depth_m": 7.41,
+    "min_depth_m": 7.5,
+    "worst_wind_bft": 5,
+    "wind_limit_bft": 8,
+    "forecast_end_utc": "2026-12-02T23:00Z",
+    "zones_avoided": [],
+    "concerns": [
+     {
+      "topic": "weather",
+      "text": "Worst wind exceeds limit at leg 20"
+     },
+     {
+      "topic": "depth",
+      "text": "Minimum depth is 0.1m above required depth"
+     },
+     {
+      "topic": "forecast",
+      "text": "Forecast covers the entire trip"
+     }
+    ],
+    "summary": "The vessel will face a leg with wind exceeding the limit, and the minimum depth is slightly above the required depth. The forecast covers the entire voyage, which is a concern."
+   },
+   "status": "ok",
+   "rejected": [
+    "{\n    \"draft_m\": 5.5,\n    \"required_depth_m\": 7.41,\n    \"min_depth_m\": 7.5,\n    \"worst_wind_bft\": 5,\n    \"wind_limit_bft\": 8,\n    \"forecast_end_utc\": \"2026-12-02T23:00Z\",\n    \"zones_avoided\": [],\n    \"concerns\": [\n        {\"topic\": \"weather\", \"text\": \"Worst wind exceeds limit at leg 20\"},\n        {\"topic\": \"depth\", \"text\": \"Minimum depth is 0.09m above required depth\"},\n        {\"topic\": \"forecast\", \"text\": \"Forecast covers the entire trip\"}\n    ],\n    \"summary\": \"The vessel will face a leg with wind exceeding the limit, and the minimum depth is slightly above the required depth. The forecast covers the entire voyage, which is a concern.\"\n}"
+   ],
+   "seconds": 24.29
+  },
+  {
+   "agent": "planner",
+   "kind": "llm",
+   "model": "qwen2.5:7b",
+   "input": {
+    "draft_m": 5.5,
+    "required_depth_m": 7.41,
+    "min_depth_m": 7.5,
+    "worst_wind_bft": 5,
+    "wind_limit_bft": 8,
+    "forecast_end_utc": "2026-12-02T23:00Z",
+    "zones_avoided": [],
+    "concerns": [
+     {
+      "topic": "weather",
+      "text": "Worst wind exceeds limit at leg 20"
+     },
+     {
+      "topic": "depth",
+      "text": "Minimum depth is 0.1m above required depth"
+     },
+     {
+      "topic": "forecast",
+      "text": "Forecast covers the entire trip"
+     }
+    ],
+    "summary": "The vessel will face a leg with wind exceeding the limit, and the minimum depth is slightly above the required depth. The forecast covers the entire voyage, which is a concern."
+   },
+   "tool_calls": [
+    {
+     "name": "get_forecast_window",
+     "args": {
+      "latest_offset_h": 12,
+      "requested_departure_utc": "2026-12-01T12:00Z",
+      "forecast_end_utc": "2026-12-02T23:00Z"
+     },
+     "seconds": 0.0,
+     "result": "{\"requested_departure_utc\": \"2026-11-29T19:24Z\", \"forecast_start_utc\": \"2026-11-29T00:00Z\", \"forecast_end_utc\": \"2026-12-02T23:00Z\", \"shortest_eta_hours\": 5.259, \"departure_window_h\": 12, \"latest_offset_h\": 12, \"note\": \"latest_offset_h: the flexible departure window, and the whole trip inside the forecast.\"}"
+    },
+    {
+     "name": "compute_candidate",
+     "args": {
+      "variant": "shortest",
+      "departure_offset_h": 0
+     },
+     "seconds": 0.24,
+     "result": "{\"id\": \"C1\", \"variant\": \"shortest\", \"departure_offset_h\": 0, \"departure_utc\": \"2026-11-29T19:24Z\", \"distance_km\": 107.13, \"eta_text\": \"5 h 16 min\", \"worst_wind_bft\": 5, \"rough_legs\": 0, \"no_forecast_legs\": 0, \"weather_note\": null}"
+    },
+    {
+     "name": "compute_candidate",
+     "args": {
+      "departure_offset_h": 6,
+      "variant": "balanced"
+     },
+     "seconds": 0.43,
+     "result": "{\"id\": \"C2\", \"variant\": \"balanced\", \"departure_offset_h\": 6, \"departure_utc\": \"2026-11-30T01:24Z\", \"distance_km\": 107.13, \"eta_text\": \"5 h 16 min\", \"worst_wind_bft\": 4, \"rough_legs\": 0, \"no_forecast_legs\": 0, \"weather_note\": null}"
+    },
+    {
+     "name": "compute_candidate",
+     "args": {
+      "departure_offset_h": 0,
+      "variant": "safest"
+     },
+     "seconds": 0.39,
+     "result": "{\"id\": \"C3\", \"variant\": \"safest\", \"departure_offset_h\": 0, \"departure_utc\": \"2026-11-29T19:24Z\", \"distance_km\": 107.13, \"eta_text\": \"5 h 16 min\", \"worst_wind_bft\": 5, \"rough_legs\": 0, \"no_forecast_legs\": 0, \"weather_note\": null}"
+    },
+    {
+     "name": "compute_candidate",
+     "args": {
+      "departure_offset_h": 6,
+      "variant": "shortest"
+     },
+     "seconds": 0.21,
+     "result": "{\"id\": \"C4\", \"variant\": \"shortest\", \"departure_offset_h\": 6, \"departure_utc\": \"2026-11-30T01:24Z\", \"distance_km\": 107.13, \"eta_text\": \"5 h 16 min\", \"worst_wind_bft\": 4, \"rough_legs\": 0, \"no_forecast_legs\": 0, \"weather_note\": null}"
+    }
+   ],
+   "llm_calls": 6,
+   "retries": 0,
+   "problems": [],
+   "output": {
+    "candidate_ids": [
+     "C2",
+     "C4"
+    ],
+    "notes": "C2 avoids a leg with wind exceeding the limit, while C4 offers an alternative departure time within the flexible window."
+   },
+   "status": "ok",
+   "seconds": 6.08,
+   "baseline_added_by_code": "C1"
+  },
+  {
+   "agent": "checker",
+   "kind": "code",
+   "model": null,
+   "input": {
+    "candidate_ids": [
+     "C1",
+     "C2",
+     "C4"
+    ],
+    "notes": "C2 avoids a leg with wind exceeding the limit, while C4 offers an alternative departure time within the flexible window."
+   },
+   "tool_calls": [
+    {
+     "name": "rule_checker.check_route",
+     "args": {
+      "id": "C1"
+     },
+     "seconds": 0.0,
+     "result": "{'pass': 17, 'warn': 3, 'fail': 0, 'not_modelled': 11}; fails []; warnings ['R-UKC-03', 'R-ZONE-03', 'R-WX-01']"
+    },
+    {
+     "name": "rule_checker.check_route",
+     "args": {
+      "id": "C2"
+     },
+     "seconds": 0.0,
+     "result": "{'pass': 18, 'warn': 2, 'fail': 0, 'not_modelled': 11}; fails []; warnings ['R-UKC-03', 'R-ZONE-03']"
+    },
+    {
+     "name": "rule_checker.check_route",
+     "args": {
+      "id": "C4"
+     },
+     "seconds": 0.0,
+     "result": "{'pass': 18, 'warn': 2, 'fail': 0, 'not_modelled': 11}; fails []; warnings ['R-UKC-03', 'R-ZONE-03']"
+    }
+   ],
+   "llm_calls": 0,
+   "retries": 0,
+   "problems": [],
+   "status": "ok",
+   "output": {
+    "candidates": [
+     {
+      "id": "C1",
+      "label": "C1 (shortest, +0 h)",
+      "variant": "shortest",
+      "departure_offset_h": 0,
+      "departure_utc": "2026-11-29T19:24Z",
+      "distance_km": 107.13,
+      "eta_text": "5 h 16 min",
+      "worst_wind_bft": 5,
+      "worst_wind_at": "20:03 UTC (leg 5)",
+      "worst_gust_bft": 6,
+      "worst_waves_m": 0.78,
+      "rough_legs": 0,
+      "no_forecast_legs": 0,
+      "min_ukc_m": 2.0,
+      "fails": [],
+      "warnings": [
+       "R-UKC-03",
+       "R-ZONE-03",
+       "R-WX-01"
+      ],
+      "counts": {
+       "pass": 17,
+       "warn": 3,
+       "fail": 0,
+       "not_modelled": 11
+      },
+      "rules": [
+       {
+        "id": "R-UKC-03",
+        "status": "warn",
+        "value": "0.1 m more than required",
+        "limit": "warn below 1 m (depth model ~115 m grid)"
+       },
+       {
+        "id": "R-ZONE-03",
+        "status": "warn",
+        "value": "passes Schutzbereich",
+        "limit": "passage allowed; check firing notices"
+       },
+       {
+        "id": "R-WX-01",
+        "status": "warn",
+        "value": "max Beaufort 5 at 20:03 UTC (leg 5)",
+        "limit": "≤ Beaufort 8 (caution from 5)"
+       }
+      ],
+      "passed": [
+       "R-UKC-01",
+       "R-UKC-02",
+       "R-ZONE-01",
+       "R-ZONE-02",
+       "R-WIND-01",
+       "R-BUF-01",
+       "R-BUF-02",
+       "R-COLREG-09",
+       "R-AIR-01",
+       "R-WX-02",
+       "R-WX-03",
+       "R-WX-04",
+       "R-PILOT-01",
+       "R-SIZE-01",
+       "R-ROUTE-T",
+       "R-CONT-01",
+       "R-AREA-01"
+      ]
+     },
+     {
+      "id": "C2",
+      "label": "C2 (balanced, +6 h)",
+      "variant": "balanced",
+      "departure_offset_h": 6,
+      "departure_utc": "2026-11-30T01:24Z",
+      "distance_km": 107.13,
+      "eta_text": "5 h 16 min",
+      "worst_wind_bft": 4,
+      "worst_wind_at": "04:23 UTC (leg 21)",
+      "worst_gust_bft": 4,
+      "worst_waves_m": 0.48,
+      "rough_legs": 0,
+      "no_forecast_legs": 0,
+      "min_ukc_m": 2.0,
+      "fails": [],
+      "warnings": [
+       "R-UKC-03",
+       "R-ZONE-03"
+      ],
+      "counts": {
+       "pass": 18,
+       "warn": 2,
+       "fail": 0,
+       "not_modelled": 11
+      },
+      "rules": [
+       {
+        "id": "R-UKC-03",
+        "status": "warn",
+        "value": "0.1 m more than required",
+        "limit": "warn below 1 m (depth model ~115 m grid)"
+       },
+       {
+        "id": "R-ZONE-03",
+        "status": "warn",
+        "value": "passes Schutzbereich",
+        "limit": "passage allowed; check firing notices"
+       }
+      ],
+      "passed": [
+       "R-UKC-01",
+       "R-UKC-02",
+       "R-ZONE-01",
+       "R-ZONE-02",
+       "R-WIND-01",
+       "R-BUF-01",
+       "R-BUF-02",
+       "R-COLREG-09",
+       "R-AIR-01",
+       "R-WX-01",
+       "R-WX-02",
+       "R-WX-03",
+       "R-WX-04",
+       "R-PILOT-01",
+       "R-SIZE-01",
+       "R-ROUTE-T",
+       "R-CONT-01",
+       "R-AREA-01"
+      ]
+     },
+     {
+      "id": "C4",
+      "label": "C4 (shortest, +6 h)",
+      "variant": "shortest",
+      "departure_offset_h": 6,
+      "departure_utc": "2026-11-30T01:24Z",
+      "distance_km": 107.13,
+      "eta_text": "5 h 16 min",
+      "worst_wind_bft": 4,
+      "worst_wind_at": "04:23 UTC (leg 21)",
+      "worst_gust_bft": 4,
+      "worst_waves_m": 0.52,
+      "rough_legs": 0,
+      "no_forecast_legs": 0,
+      "min_ukc_m": 2.0,
+      "fails": [],
+      "warnings": [
+       "R-UKC-03",
+       "R-ZONE-03"
+      ],
+      "counts": {
+       "pass": 18,
+       "warn": 2,
+       "fail": 0,
+       "not_modelled": 11
+      },
+      "rules": [
+       {
+        "id": "R-UKC-03",
+        "status": "warn",
+        "value": "0.1 m more than required",
+        "limit": "warn below 1 m (depth model ~115 m grid)"
+       },
+       {
+        "id": "R-ZONE-03",
+        "status": "warn",
+        "value": "passes Schutzbereich",
+        "limit": "passage allowed; check firing notices"
+       }
+      ],
+      "passed": [
+       "R-UKC-01",
+       "R-UKC-02",
+       "R-ZONE-01",
+       "R-ZONE-02",
+       "R-WIND-01",
+       "R-BUF-01",
+       "R-BUF-02",
+       "R-COLREG-09",
+       "R-AIR-01",
+       "R-WX-01",
+       "R-WX-02",
+       "R-WX-03",
+       "R-WX-04",
+       "R-PILOT-01",
+       "R-SIZE-01",
+       "R-ROUTE-T",
+       "R-CONT-01",
+       "R-AREA-01"
+      ]
+     }
+    ],
+    "ranking": [
+     "C2",
+     "C4",
+     "C1"
+    ],
+    "recommended_id": "C1",
+    "least_bad_id": null,
+    "reasons": [],
+    "scoring_rule": "any failed rule = not recommended; then fewer warnings, lower worst wind, lower waves, shorter (recommendation: requested departure only)",
+    "suggestion_id": "C2",
+    "suggestion_reason": "2 warnings vs 3 (against C1)"
+   },
+   "seconds": 0.01
+  },
+  {
+   "agent": "explainer",
+   "kind": "llm",
+   "model": "qwen2.5:7b",
+   "input": {
+    "candidates": [
+     {
+      "id": "C1",
+      "label": "C1 (shortest, +0 h)",
+      "variant": "shortest",
+      "departure_offset_h": 0,
+      "departure_utc": "2026-11-29T19:24Z",
+      "distance_km": 107.13,
+      "eta_text": "5 h 16 min",
+      "worst_wind_bft": 5,
+      "worst_wind_at": "20:03 UTC (leg 5)",
+      "worst_gust_bft": 6,
+      "worst_waves_m": 0.78,
+      "rough_legs": 0,
+      "no_forecast_legs": 0,
+      "min_ukc_m": 2.0,
+      "fails": [],
+      "warnings": [
+       "R-UKC-03",
+       "R-ZONE-03",
+       "R-WX-01"
+      ],
+      "counts": {
+       "pass": 17,
+       "warn": 3,
+       "fail": 0,
+       "not_modelled": 11
+      },
+      "rules": [
+       {
+        "id": "R-UKC-03",
+        "status": "warn",
+        "value": "0.1 m more than required",
+        "limit": "warn below 1 m (depth model ~115 m grid)"
+       },
+       {
+        "id": "R-ZONE-03",
+        "status": "warn",
+        "value": "passes Schutzbereich",
+        "limit": "passage allowed; check firing notices"
+       },
+       {
+        "id": "R-WX-01",
+        "status": "warn",
+        "value": "max Beaufort 5 at 20:03 UTC (leg 5)",
+        "limit": "≤ Beaufort 8 (caution from 5)"
+       }
+      ],
+      "passed": [
+       "R-UKC-01",
+       "R-UKC-02",
+       "R-ZONE-01",
+       "R-ZONE-02",
+       "R-WIND-01",
+       "R-BUF-01",
+       "R-BUF-02",
+       "R-COLREG-09",
+       "R-AIR-01",
+       "R-WX-02",
+       "R-WX-03",
+       "R-WX-04",
+       "R-PILOT-01",
+       "R-SIZE-01",
+       "R-ROUTE-T",
+       "R-CONT-01",
+       "R-AREA-01"
+      ]
+     },
+     {
+      "id": "C2",
+      "label": "C2 (balanced, +6 h)",
+      "variant": "balanced",
+      "departure_offset_h": 6,
+      "departure_utc": "2026-11-30T01:24Z",
+      "distance_km": 107.13,
+      "eta_text": "5 h 16 min",
+      "worst_wind_bft": 4,
+      "worst_wind_at": "04:23 UTC (leg 21)",
+      "worst_gust_bft": 4,
+      "worst_waves_m": 0.48,
+      "rough_legs": 0,
+      "no_forecast_legs": 0,
+      "min_ukc_m": 2.0,
+      "fails": [],
+      "warnings": [
+       "R-UKC-03",
+       "R-ZONE-03"
+      ],
+      "counts": {
+       "pass": 18,
+       "warn": 2,
+       "fail": 0,
+       "not_modelled": 11
+      },
+      "rules": [
+       {
+        "id": "R-UKC-03",
+        "status": "warn",
+        "value": "0.1 m more than required",
+        "limit": "warn below 1 m (depth model ~115 m grid)"
+       },
+       {
+        "id": "R-ZONE-03",
+        "status": "warn",
+        "value": "passes Schutzbereich",
+        "limit": "passage allowed; check firing notices"
+       }
+      ],
+      "passed": [
+       "R-UKC-01",
+       "R-UKC-02",
+       "R-ZONE-01",
+       "R-ZONE-02",
+       "R-WIND-01",
+       "R-BUF-01",
+       "R-BUF-02",
+       "R-COLREG-09",
+       "R-AIR-01",
+       "R-WX-01",
+       "R-WX-02",
+       "R-WX-03",
+       "R-WX-04",
+       "R-PILOT-01",
+       "R-SIZE-01",
+       "R-ROUTE-T",
+       "R-CONT-01",
+       "R-AREA-01"
+      ]
+     },
+     {
+      "id": "C4",
+      "label": "C4 (shortest, +6 h)",
+      "variant": "shortest",
+      "departure_offset_h": 6,
+      "departure_utc": "2026-11-30T01:24Z",
+      "distance_km": 107.13,
+      "eta_text": "5 h 16 min",
+      "worst_wind_bft": 4,
+      "worst_wind_at": "04:23 UTC (leg 21)",
+      "worst_gust_bft": 4,
+      "worst_waves_m": 0.52,
+      "rough_legs": 0,
+      "no_forecast_legs": 0,
+      "min_ukc_m": 2.0,
+      "fails": [],
+      "warnings": [
+       "R-UKC-03",
+       "R-ZONE-03"
+      ],
+      "counts": {
+       "pass": 18,
+       "warn": 2,
+       "fail": 0,
+       "not_modelled": 11
+      },
+      "rules": [
+       {
+        "id": "R-UKC-03",
+        "status": "warn",
+        "value": "0.1 m more than required",
+        "limit": "warn below 1 m (depth model ~115 m grid)"
+       },
+       {
+        "id": "R-ZONE-03",
+        "status": "warn",
+        "value": "passes Schutzbereich",
+        "limit": "passage allowed; check firing notices"
+       }
+      ],
+      "passed": [
+       "R-UKC-01",
+       "R-UKC-02",
+       "R-ZONE-01",
+       "R-ZONE-02",
+       "R-WIND-01",
+       "R-BUF-01",
+       "R-BUF-02",
+       "R-COLREG-09",
+       "R-AIR-01",
+       "R-WX-01",
+       "R-WX-02",
+       "R-WX-03",
+       "R-WX-04",
+       "R-PILOT-01",
+       "R-SIZE-01",
+       "R-ROUTE-T",
+       "R-CONT-01",
+       "R-AREA-01"
+      ]
+     }
+    ],
+    "ranking": [
+     "C2",
+     "C4",
+     "C1"
+    ],
+    "recommended_id": "C1",
+    "least_bad_id": null,
+    "reasons": [],
+    "scoring_rule": "any failed rule = not recommended; then fewer warnings, lower worst wind, lower waves, shorter (recommendation: requested departure only)",
+    "suggestion_id": "C2",
+    "suggestion_reason": "2 warnings vs 3 (against C1)"
+   },
+   "tool_calls": [],
+   "llm_calls": 1,
+   "retries": 0,
+   "problems": [],
+   "output": {
+    "recommended_id": "C1",
+    "explanation": "C1 (shortest, +0 h) is recommended for the requested departure. It ranks first due to its lack of failed rules and fewer warnings compared to C2 and C4. Specifically, C1 avoids the 'R-WX-01' warning, which indicates a maximum Beaufort scale of 5 at 20:03 UTC (leg 5), exceeding the limit of Beaufort 8 (caution from 5). While both C2 and C4 have the same number of warnings, C1 is chosen as it meets the criteria of the scoring rule more closely, as it has no failed rules and only three warnings, compared to C2's two warnings.",
+    "cited_rules": [
+     "R-WX-01"
+    ]
+   },
+   "status": "ok",
+   "seconds": 4.52
+  }
+ ],
+ "status": "ok",
+ "stage": null,
+ "error": null,
+ "problems": [],
+ "result": {
+  "recommended_id": "C1",
+  "least_bad_id": null,
+  "recommended": {
+   "id": "C1",
+   "label": "C1 (shortest, +0 h)",
+   "variant": "shortest",
+   "departure_offset_h": 0,
+   "departure_utc": "2026-11-29T19:24Z",
+   "distance_km": 107.13,
+   "eta_text": "5 h 16 min",
+   "worst_wind_bft": 5,
+   "worst_wind_at": "20:03 UTC (leg 5)",
+   "worst_gust_bft": 6,
+   "worst_waves_m": 0.78,
+   "rough_legs": 0,
+   "no_forecast_legs": 0,
+   "min_ukc_m": 2.0,
+   "fails": [],
+   "warnings": [
+    "R-UKC-03",
+    "R-ZONE-03",
+    "R-WX-01"
+   ],
+   "counts": {
+    "pass": 17,
+    "warn": 3,
+    "fail": 0,
+    "not_modelled": 11
+   },
+   "rules": [
+    {
+     "id": "R-UKC-03",
+     "status": "warn",
+     "value": "0.1 m more than required",
+     "limit": "warn below 1 m (depth model ~115 m grid)"
+    },
+    {
+     "id": "R-ZONE-03",
+     "status": "warn",
+     "value": "passes Schutzbereich",
+     "limit": "passage allowed; check firing notices"
+    },
+    {
+     "id": "R-WX-01",
+     "status": "warn",
+     "value": "max Beaufort 5 at 20:03 UTC (leg 5)",
+     "limit": "≤ Beaufort 8 (caution from 5)"
+    }
+   ],
+   "passed": [
+    "R-UKC-01",
+    "R-UKC-02",
+    "R-ZONE-01",
+    "R-ZONE-02",
+    "R-WIND-01",
+    "R-BUF-01",
+    "R-BUF-02",
+    "R-COLREG-09",
+    "R-AIR-01",
+    "R-WX-02",
+    "R-WX-03",
+    "R-WX-04",
+    "R-PILOT-01",
+    "R-SIZE-01",
+    "R-ROUTE-T",
+    "R-CONT-01",
+    "R-AREA-01"
+   ]
+  },
+  "ranking": [
+   "C2",
+   "C4",
+   "C1"
+  ],
+  "suggestion": {
+   "id": "C2",
+   "label": "C2 (balanced, +6 h)",
+   "variant": "balanced",
+   "departure_offset_h": 6,
+   "departure_utc": "2026-11-30T01:24Z",
+   "distance_km": 107.13,
+   "eta_text": "5 h 16 min",
+   "worst_wind_bft": 4,
+   "worst_wind_at": "04:23 UTC (leg 21)",
+   "worst_gust_bft": 4,
+   "worst_waves_m": 0.48,
+   "rough_legs": 0,
+   "no_forecast_legs": 0,
+   "min_ukc_m": 2.0,
+   "fails": [],
+   "warnings": [
+    "R-UKC-03",
+    "R-ZONE-03"
+   ],
+   "counts": {
+    "pass": 18,
+    "warn": 2,
+    "fail": 0,
+    "not_modelled": 11
+   },
+   "rules": [
+    {
+     "id": "R-UKC-03",
+     "status": "warn",
+     "value": "0.1 m more than required",
+     "limit": "warn below 1 m (depth model ~115 m grid)"
+    },
+    {
+     "id": "R-ZONE-03",
+     "status": "warn",
+     "value": "passes Schutzbereich",
+     "limit": "passage allowed; check firing notices"
+    }
+   ],
+   "passed": [
+    "R-UKC-01",
+    "R-UKC-02",
+    "R-ZONE-01",
+    "R-ZONE-02",
+    "R-WIND-01",
+    "R-BUF-01",
+    "R-BUF-02",
+    "R-COLREG-09",
+    "R-AIR-01",
+    "R-WX-01",
+    "R-WX-02",
+    "R-WX-03",
+    "R-WX-04",
+    "R-PILOT-01",
+    "R-SIZE-01",
+    "R-ROUTE-T",
+    "R-CONT-01",
+    "R-AREA-01"
+   ],
+   "reason": "2 warnings vs 3 (against C1)",
+   "path": [
+    [
+     54.37271,
+     10.89252
+    ],
+    [
+     54.43828,
+     10.91573
+    ],
+    [
+     54.46767,
+     10.93507
+    ],
+    [
+     54.47672,
+     10.93893
+    ],
+    [
+     54.49254,
+     10.96214
+    ],
+    [
+     54.49933,
+     10.966
+    ],
+    [
+     54.51741,
+     10.98534
+    ],
+    [
+     54.54681,
+     11.03562
+    ],
+    [
+     54.54681,
+     11.15164
+    ],
+    [
+     54.53098,
+     11.31407
+    ],
+    [
+     54.52194,
+     11.32953
+    ],
+    [
+     54.51063,
+     12.07206
+    ],
+    [
+     54.51515,
+     12.07206
+    ],
+    [
+     54.65307,
+     11.99858
+    ],
+    [
+     54.66212,
+     11.99085
+    ]
+   ]
+  },
+  "answer": "C1 (shortest, +0 h) is recommended for the requested departure. It ranks first due to its lack of failed rules and fewer warnings compared to C2 and C4. Specifically, C1 avoids the 'R-WX-01' warning, which indicates a maximum Beaufort scale of 5 at 20:03 UTC (leg 5), exceeding the limit of Beaufort 8 (caution from 5). While both C2 and C4 have the same number of warnings, C1 is chosen as it meets the criteria of the scoring rule more closely, as it has no failed rules and only three warnings, compared to C2's two warnings. Suggestion (the recommendation stays at the requested departure): departing 6 h later, Mon 30 Nov 01:24 UTC, C2 (balanced, +6 h) ranks better: 2 warnings vs 3 (against C1). Not for navigation.",
+  "cited_rules": [
+   "R-WX-01"
+  ],
+  "path": [
+   [
+    54.37271,
+    10.89252
+   ],
+   [
+    54.43828,
+    10.91573
+   ],
+   [
+    54.46767,
+    10.93507
+   ],
+   [
+    54.47672,
+    10.93893
+   ],
+   [
+    54.49254,
+    10.96214
+   ],
+   [
+    54.49933,
+    10.966
+   ],
+   [
+    54.51741,
+    10.98534
+   ],
+   [
+    54.54681,
+    11.03562
+   ],
+   [
+    54.54681,
+    11.15164
+   ],
+   [
+    54.53098,
+    11.31407
+   ],
+   [
+    54.52194,
+    11.32953
+   ],
+   [
+    54.51063,
+    12.07206
+   ],
+   [
+    54.51515,
+    12.07206
+   ],
+   [
+    54.65307,
+    11.99858
+   ],
+   [
+    54.66212,
+    11.99085
+   ]
+  ]
+ },
+ "seconds": 35.1,
+ "llm_calls": 10,
+ "tool_calls": 13,
+ "comparison": {
+  "same": "same",
+  "verdict": "Same recommendation: the same route at the requested departure. The agents also suggest departing 6 h later (C2 (balanced, +6 h)): 2 warnings vs 3 (against C1).",
+  "single_step": {
+   "recommended": true,
+   "kind": "shortest",
+   "label": "Shortest",
+   "distance_km": 107.13,
+   "eta_text": "5 h 16 min",
+   "fails": [],
+   "warnings": [
+    "R-UKC-03",
+    "R-ZONE-03",
+    "R-WX-01"
+   ],
+   "worst_wind_bft": 5,
+   "candidates": 1,
+   "seconds": 0.9,
+   "llm_calls": 0
+  },
+  "multi_agent": {
+   "seconds": 35.1,
+   "llm_calls": 10,
+   "status": "ok",
+   "recommended": true,
+   "label": "C1 (shortest, +0 h)",
+   "variant": "shortest",
+   "departure_offset_h": 0,
+   "distance_km": 107.13,
+   "eta_text": "5 h 16 min",
+   "fails": [],
+   "warnings": [
+    "R-UKC-03",
+    "R-ZONE-03",
+    "R-WX-01"
+   ],
+   "worst_wind_bft": 5,
+   "candidates": 3,
+   "suggestion": {
+    "label": "C2 (balanced, +6 h)",
+    "departure_offset_h": 6,
+    "departure_utc": "2026-11-30T01:24Z",
+    "fails": [],
+    "warnings": [
+     "R-UKC-03",
+     "R-ZONE-03"
+    ],
+    "worst_wind_bft": 4,
+    "reason": "2 warnings vs 3 (against C1)"
+   }
+  }
+ }
+}

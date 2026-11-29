@@ -1,0 +1,888 @@
+{
+ "run_id": "20261129-200226-3d2d",
+ "started_utc": "2026-11-29T20:02:26Z",
+ "data_source": "dummy",
+ "request": {
+  "from_lat": 54.45,
+  "from_lon": 10.45,
+  "to_lat": 54.45,
+  "to_lon": 10.95,
+  "settings": {
+   "profile": "small_sailboat",
+   "draft_m": 2.0,
+   "margin_m": 1.0,
+   "speed_kn": 6,
+   "air_draught_m": 14,
+   "gust_limit_bft": 8,
+   "wind_limit_bft": 6,
+   "waves_limit_m": 1.5
+  }
+ },
+ "models": {
+  "appraisal": "qwen2.5:7b",
+  "planner": "qwen2.5:7b",
+  "explainer": "qwen2.5:7b"
+ },
+ "limits": {
+  "run_seconds": 180,
+  "max_candidates": 5
+ },
+ "steps": [
+  {
+   "agent": "appraisal",
+   "kind": "llm",
+   "model": "qwen2.5:7b",
+   "input": {
+    "from": [
+     54.45,
+     10.45
+    ],
+    "to": [
+     54.45,
+     10.95
+    ],
+    "profile": "small_sailboat",
+    "departure_utc": "2026-11-25T08:00Z"
+   },
+   "tool_calls": [
+    {
+     "name": "get_vessel_profile",
+     "args": {
+      "profile": "small_sailboat"
+     },
+     "seconds": 0.47,
+     "result": "{\"profile\": \"Small sailboat\", \"draft_m\": 2.0, \"margin_m\": 1.0, \"squat_m\": 0.0, \"required_depth_m\": 3.0, \"air_draught_m\": 14, \"speed_kn\": 6, \"wind_limit_bft\": 6, \"waves_limit_m\": 1.5, \"gust_limit_bft\": 8, \"rule_status\": {\"R-AIR-01\": \"pass\", \"R-UKC-02\": \"pass\"}}"
+    },
+    {
+     "name": "get_route_area",
+     "args": {
+      "from": [
+       54.45,
+       10.45
+      ],
+      "to": [
+       54.45,
+       10.95
+      ],
+      "departure_utc": "2026-11-25T08:00Z"
+     },
+     "seconds": 0.0,
+     "result": "{\"start\": \"54.45\\u00b0 N, 10.45\\u00b0 E\", \"destination\": \"Orth (Fehmarn)\", \"straight_line_km\": 32.25, \"shortest_water_route_km\": 43.67, \"eta_text\": \"3 h 56 min\", \"via\": [], \"narrow_passages_used\": [], \"detour_side\": \"north\", \"rule_status\": {\"R-COLREG-09\": \"pass\", \"R-AREA-01\": \"pass\", \"R-CONT-01\": \"pass\"}}"
+    },
+    {
+     "name": "get_weather_along_route",
+     "args": {
+      "to": [
+       54.45,
+       10.95
+      ],
+      "departure_utc": "2026-11-25T08:00Z",
+      "from": [
+       54.45,
+       10.45
+      ]
+     },
+     "seconds": 0.0,
+     "result": "{\"departure_utc\": \"2026-11-25T08:00Z\", \"forecast_start_utc\": \"2026-11-25T00:00Z\", \"forecast_end_utc\": \"2026-11-27T23:00Z\", \"legs\": 15, \"worst\": {\"leg\": 1, \"time_utc\": \"2026-11-25T08:07Z\", \"wind_bft\": 7, \"gust_bft\": null, \"waves_m\": null, \"status\": \"red\"}, \"rough_legs\": 6, \"no_forecast_legs\": 0, \"limits\": {\"wind_limit_bft\": 6, \"waves_limit_m\": 1.5, \"caution_from_bft\": 5, \"caution_waves_m\": 1.0}, \"source\": \"dummy forecast (wind only)\", \"note\": \"dummy data: wind only (no gusts or waves)\", \"forecast_covers_whole_trip\": true, \"wind_above_limit_somewhere\": true, \"rule_status\": {\"R-WX-01\": \"fail\", \"R-WX-02\": \"not_modelled\", \"R-WX-03\": \"not_modelled\", \"R-WX-04\": \"pass\"}}"
+    },
+    {
+     "name": "get_zones_near_route",
+     "args": {
+      "from": [
+       54.45,
+       10.45
+      ],
+      "to": [
+       54.45,
+       10.95
+      ],
+      "departure_utc": "2026-11-25T08:00Z"
+     },
+     "seconds": 0.0,
+     "result": "{\"zones_avoided\": [\"Schie\\u00dfgebiet Putlos\", \"Schie\\u00dfgebiet Todendorf\"], \"zones_crossed\": [], \"wind_farms_avoided\": [], \"wind_farms_crossed\": [], \"exercise_areas_crossed\": [\"SCHOEN\", \"MCM 3\"], \"nearest_zone\": \"Schie\\u00dfgebiet Todendorf\", \"nearest_zone_km\": 0.62, \"rule_status\": {\"R-ZONE-01\": \"pass\", \"R-ZONE-02\": \"pass\", \"R-ZONE-03\": \"warn\", \"R-WIND-01\": \"pass\", \"R-BUF-01\": \"pass\", \"R-BUF-02\": \"pass\"}}"
+    },
+    {
+     "name": "get_depth_situation",
+     "args": {
+      "from": [
+       54.45,
+       10.45
+      ],
+      "to": [
+       54.45,
+       10.95
+      ],
+      "departure_utc": "2026-11-25T08:00Z"
+     },
+     "seconds": 0.0,
+     "result": "{\"min_depth_m\": 6.6, \"required_depth_m\": 3.0, \"ukc_m\": 4.6, \"spare_over_required_m\": 3.6, \"min_depth_at\": [54.45021, 10.94902], \"depth_rule_extra_km\": 0.0, \"enough_depth_everywhere\": true, \"rule_status\": {\"R-UKC-01\": \"pass\", \"R-UKC-02\": \"pass\", \"R-UKC-03\": \"pass\"}}"
+    }
+   ],
+   "llm_calls": 2,
+   "retries": 0,
+   "problems": [],
+   "output": {
+    "draft_m": 2.0,
+    "required_depth_m": 3.0,
+    "min_depth_m": 6.6,
+    "worst_wind_bft": 7,
+    "wind_limit_bft": 6,
+    "forecast_end_utc": "2026-11-27T23:00Z",
+    "zones_avoided": [
+     "Schießgebiet Putlos",
+     "Schießgebiet Todendorf"
+    ],
+    "concerns": [
+     {
+      "topic": "weather",
+      "text": "Worst wind exceeds limit at 08:07 UTC"
+     },
+     {
+      "topic": "depth",
+      "text": "Minimum depth is 6.6 m, exceeds required depth of 3.0 m"
+     },
+     {
+      "topic": "zones",
+      "text": "Avoided zones include critical Schießgebiet Todendorf"
+     },
+     {
+      "topic": "forecast",
+      "text": "Forecast covers the entire trip, with wind above limit"
+     },
+     {
+      "topic": "depth",
+      "text": "Spare over required depth is 3.6 m, but minimum depth is still high"
+     }
+    ],
+    "summary": "The vessel will face a wind above the limit, and the minimum depth is significantly higher than required. The forecast covers the entire trip, and critical zones are avoided."
+   },
+   "status": "ok",
+   "seconds": 13.56
+  },
+  {
+   "agent": "planner",
+   "kind": "llm",
+   "model": "qwen2.5:7b",
+   "input": {
+    "draft_m": 2.0,
+    "required_depth_m": 3.0,
+    "min_depth_m": 6.6,
+    "worst_wind_bft": 7,
+    "wind_limit_bft": 6,
+    "forecast_end_utc": "2026-11-27T23:00Z",
+    "zones_avoided": [
+     "Schießgebiet Putlos",
+     "Schießgebiet Todendorf"
+    ],
+    "concerns": [
+     {
+      "topic": "weather",
+      "text": "Worst wind exceeds limit at 08:07 UTC"
+     },
+     {
+      "topic": "depth",
+      "text": "Minimum depth is 6.6 m, exceeds required depth of 3.0 m"
+     },
+     {
+      "topic": "zones",
+      "text": "Avoided zones include critical Schießgebiet Todendorf"
+     },
+     {
+      "topic": "forecast",
+      "text": "Forecast covers the entire trip, with wind above limit"
+     },
+     {
+      "topic": "depth",
+      "text": "Spare over required depth is 3.6 m, but minimum depth is still high"
+     }
+    ],
+    "summary": "The vessel will face a wind above the limit, and the minimum depth is significantly higher than required. The forecast covers the entire trip, and critical zones are avoided."
+   },
+   "tool_calls": [
+    {
+     "name": "get_forecast_window",
+     "args": {
+      "requested_departure": "2026-11-27T12:00Z",
+      "forecast_end_utc": "2026-11-27T23:00Z",
+      "latest_offset_h": 12
+     },
+     "seconds": 0.0,
+     "result": "{\"requested_departure_utc\": \"2026-11-25T08:00Z\", \"forecast_start_utc\": \"2026-11-25T00:00Z\", \"forecast_end_utc\": \"2026-11-27T23:00Z\", \"shortest_eta_hours\": 3.93, \"departure_window_h\": 12, \"latest_offset_h\": 12, \"note\": \"latest_offset_h: the flexible departure window, and the whole trip inside the forecast.\"}"
+    },
+    {
+     "name": "get_corridors",
+     "args": {},
+     "seconds": 0.0,
+     "result": "{\"corridors\": [], \"note\": \"no clearly different corridor found\"}"
+    },
+    {
+     "name": "compute_candidate",
+     "args": {
+      "variant": "shortest",
+      "departure_offset_h": 0
+     },
+     "seconds": 0.15,
+     "result": "{\"id\": \"C1\", \"variant\": \"shortest\", \"departure_offset_h\": 0, \"departure_utc\": \"2026-11-25T08:00Z\", \"distance_km\": 43.67, \"eta_text\": \"3 h 56 min\", \"worst_wind_bft\": 7, \"rough_legs\": 6, \"no_forecast_legs\": 0, \"weather_note\": null}"
+    },
+    {
+     "name": "compute_candidate",
+     "args": {
+      "departure_offset_h": 0,
+      "variant": "balanced"
+     },
+     "seconds": 0.3,
+     "result": "{\"id\": \"C2\", \"variant\": \"balanced\", \"departure_offset_h\": 0, \"departure_utc\": \"2026-11-25T08:00Z\", \"distance_km\": 47.22, \"eta_text\": \"4 h 15 min\", \"worst_wind_bft\": 7, \"rough_legs\": 2, \"no_forecast_legs\": 0, \"weather_note\": null}"
+    },
+    {
+     "name": "compute_candidate",
+     "args": {
+      "variant": "safest",
+      "departure_offset_h": 0
+     },
+     "seconds": 0.26,
+     "result": "{\"id\": \"C3\", \"variant\": \"safest\", \"departure_offset_h\": 0, \"departure_utc\": \"2026-11-25T08:00Z\", \"distance_km\": 47.22, \"eta_text\": \"4 h 15 min\", \"worst_wind_bft\": 7, \"rough_legs\": 2, \"no_forecast_legs\": 0, \"weather_note\": null}"
+    }
+   ],
+   "llm_calls": 4,
+   "retries": 1,
+   "problems": [
+    [
+     "do not claim safety or guarantees (ensures); only report the tool results and the verdict"
+    ]
+   ],
+   "output": {
+    "candidate_ids": [
+     "C2",
+     "C3"
+    ],
+    "notes": "C2 avoids rough legs, while C3 has a higher distance but avoids critical zones."
+   },
+   "status": "ok",
+   "rejected": [
+    "{\"candidate_ids\": [\"C2\", \"C3\"], \"notes\": \"C2 avoids rough legs, while C3 ensures a safer route by avoiding critical zones and maintaining full buffers.\"}"
+   ],
+   "seconds": 6.39,
+   "baseline_added_by_code": "C1"
+  },
+  {
+   "agent": "checker",
+   "kind": "code",
+   "model": null,
+   "input": {
+    "candidate_ids": [
+     "C1",
+     "C2",
+     "C3"
+    ],
+    "notes": "C2 avoids rough legs, while C3 has a higher distance but avoids critical zones."
+   },
+   "tool_calls": [
+    {
+     "name": "rule_checker.check_route",
+     "args": {
+      "id": "C1"
+     },
+     "seconds": 0.0,
+     "result": "{'pass': 16, 'warn': 1, 'fail': 1, 'not_modelled': 13}; fails ['R-WX-01']; warnings ['R-ZONE-03']"
+    },
+    {
+     "name": "rule_checker.check_route",
+     "args": {
+      "id": "C2"
+     },
+     "seconds": 0.0,
+     "result": "{'pass': 16, 'warn': 1, 'fail': 1, 'not_modelled': 13}; fails ['R-WX-01']; warnings ['R-ZONE-03']"
+    },
+    {
+     "name": "rule_checker.check_route",
+     "args": {
+      "id": "C3"
+     },
+     "seconds": 0.0,
+     "result": "{'pass': 16, 'warn': 1, 'fail': 1, 'not_modelled': 13}; fails ['R-WX-01']; warnings ['R-ZONE-03']"
+    }
+   ],
+   "llm_calls": 0,
+   "retries": 0,
+   "problems": [],
+   "status": "ok",
+   "output": {
+    "candidates": [
+     {
+      "id": "C1",
+      "label": "C1 (shortest, +0 h)",
+      "variant": "shortest",
+      "departure_offset_h": 0,
+      "departure_utc": "2026-11-25T08:00Z",
+      "distance_km": 43.67,
+      "eta_text": "3 h 56 min",
+      "worst_wind_bft": 7,
+      "worst_wind_at": "08:07 UTC (leg 1)",
+      "worst_gust_bft": null,
+      "worst_waves_m": null,
+      "rough_legs": 6,
+      "no_forecast_legs": 0,
+      "min_ukc_m": 4.6,
+      "fails": [
+       "R-WX-01"
+      ],
+      "warnings": [
+       "R-ZONE-03"
+      ],
+      "counts": {
+       "pass": 16,
+       "warn": 1,
+       "fail": 1,
+       "not_modelled": 13
+      },
+      "rules": [
+       {
+        "id": "R-WX-01",
+        "status": "fail",
+        "value": "max Beaufort 7 at 08:07 UTC (leg 1)",
+        "limit": "≤ Beaufort 6 (caution from 5)"
+       },
+       {
+        "id": "R-ZONE-03",
+        "status": "warn",
+        "value": "passes SCHOEN, MCM 3",
+        "limit": "passage allowed; check firing notices"
+       }
+      ],
+      "passed": [
+       "R-UKC-01",
+       "R-UKC-02",
+       "R-UKC-03",
+       "R-ZONE-01",
+       "R-ZONE-02",
+       "R-WIND-01",
+       "R-BUF-01",
+       "R-BUF-02",
+       "R-COLREG-09",
+       "R-AIR-01",
+       "R-WX-04",
+       "R-PILOT-01",
+       "R-SIZE-01",
+       "R-ROUTE-T",
+       "R-CONT-01",
+       "R-AREA-01"
+      ]
+     },
+     {
+      "id": "C2",
+      "label": "C2 (balanced, +0 h)",
+      "variant": "balanced",
+      "departure_offset_h": 0,
+      "departure_utc": "2026-11-25T08:00Z",
+      "distance_km": 47.22,
+      "eta_text": "4 h 15 min",
+      "worst_wind_bft": 7,
+      "worst_wind_at": "08:07 UTC (leg 1)",
+      "worst_gust_bft": null,
+      "worst_waves_m": null,
+      "rough_legs": 2,
+      "no_forecast_legs": 0,
+      "min_ukc_m": 4.6,
+      "fails": [
+       "R-WX-01"
+      ],
+      "warnings": [
+       "R-ZONE-03"
+      ],
+      "counts": {
+       "pass": 16,
+       "warn": 1,
+       "fail": 1,
+       "not_modelled": 13
+      },
+      "rules": [
+       {
+        "id": "R-WX-01",
+        "status": "fail",
+        "value": "max Beaufort 7 at 08:07 UTC (leg 1)",
+        "limit": "≤ Beaufort 6 (caution from 5)"
+       },
+       {
+        "id": "R-ZONE-03",
+        "status": "warn",
+        "value": "passes SCHOEN, MCM 3",
+        "limit": "passage allowed; check firing notices"
+       }
+      ],
+      "passed": [
+       "R-UKC-01",
+       "R-UKC-02",
+       "R-UKC-03",
+       "R-ZONE-01",
+       "R-ZONE-02",
+       "R-WIND-01",
+       "R-BUF-01",
+       "R-BUF-02",
+       "R-COLREG-09",
+       "R-AIR-01",
+       "R-WX-04",
+       "R-PILOT-01",
+       "R-SIZE-01",
+       "R-ROUTE-T",
+       "R-CONT-01",
+       "R-AREA-01"
+      ]
+     },
+     {
+      "id": "C3",
+      "label": "C3 (safest, +0 h)",
+      "variant": "safest",
+      "departure_offset_h": 0,
+      "departure_utc": "2026-11-25T08:00Z",
+      "distance_km": 47.22,
+      "eta_text": "4 h 15 min",
+      "worst_wind_bft": 7,
+      "worst_wind_at": "08:07 UTC (leg 1)",
+      "worst_gust_bft": null,
+      "worst_waves_m": null,
+      "rough_legs": 2,
+      "no_forecast_legs": 0,
+      "min_ukc_m": 4.6,
+      "fails": [
+       "R-WX-01"
+      ],
+      "warnings": [
+       "R-ZONE-03"
+      ],
+      "counts": {
+       "pass": 16,
+       "warn": 1,
+       "fail": 1,
+       "not_modelled": 13
+      },
+      "rules": [
+       {
+        "id": "R-WX-01",
+        "status": "fail",
+        "value": "max Beaufort 7 at 08:07 UTC (leg 1)",
+        "limit": "≤ Beaufort 6 (caution from 5)"
+       },
+       {
+        "id": "R-ZONE-03",
+        "status": "warn",
+        "value": "passes SCHOEN, MCM 3",
+        "limit": "passage allowed; check firing notices"
+       }
+      ],
+      "passed": [
+       "R-UKC-01",
+       "R-UKC-02",
+       "R-UKC-03",
+       "R-ZONE-01",
+       "R-ZONE-02",
+       "R-WIND-01",
+       "R-BUF-01",
+       "R-BUF-02",
+       "R-COLREG-09",
+       "R-AIR-01",
+       "R-WX-04",
+       "R-PILOT-01",
+       "R-SIZE-01",
+       "R-ROUTE-T",
+       "R-CONT-01",
+       "R-AREA-01"
+      ]
+     }
+    ],
+    "ranking": [
+     "C1",
+     "C2",
+     "C3"
+    ],
+    "recommended_id": null,
+    "least_bad_id": "C1",
+    "reasons": [
+     "C1 (shortest, +0 h) over C2 (balanced, +0 h): shorter (43.67 km vs 47.22 km)",
+     "C1 (shortest, +0 h) over C3 (safest, +0 h): shorter (43.67 km vs 47.22 km)"
+    ],
+    "scoring_rule": "any failed rule = not recommended; then fewer warnings, lower worst wind, lower waves, shorter (recommendation: requested departure only)",
+    "suggestion_id": null,
+    "suggestion_reason": null
+   },
+   "seconds": 0.0
+  },
+  {
+   "agent": "explainer",
+   "kind": "llm",
+   "model": "qwen2.5:7b",
+   "input": {
+    "candidates": [
+     {
+      "id": "C1",
+      "label": "C1 (shortest, +0 h)",
+      "variant": "shortest",
+      "departure_offset_h": 0,
+      "departure_utc": "2026-11-25T08:00Z",
+      "distance_km": 43.67,
+      "eta_text": "3 h 56 min",
+      "worst_wind_bft": 7,
+      "worst_wind_at": "08:07 UTC (leg 1)",
+      "worst_gust_bft": null,
+      "worst_waves_m": null,
+      "rough_legs": 6,
+      "no_forecast_legs": 0,
+      "min_ukc_m": 4.6,
+      "fails": [
+       "R-WX-01"
+      ],
+      "warnings": [
+       "R-ZONE-03"
+      ],
+      "counts": {
+       "pass": 16,
+       "warn": 1,
+       "fail": 1,
+       "not_modelled": 13
+      },
+      "rules": [
+       {
+        "id": "R-WX-01",
+        "status": "fail",
+        "value": "max Beaufort 7 at 08:07 UTC (leg 1)",
+        "limit": "≤ Beaufort 6 (caution from 5)"
+       },
+       {
+        "id": "R-ZONE-03",
+        "status": "warn",
+        "value": "passes SCHOEN, MCM 3",
+        "limit": "passage allowed; check firing notices"
+       }
+      ],
+      "passed": [
+       "R-UKC-01",
+       "R-UKC-02",
+       "R-UKC-03",
+       "R-ZONE-01",
+       "R-ZONE-02",
+       "R-WIND-01",
+       "R-BUF-01",
+       "R-BUF-02",
+       "R-COLREG-09",
+       "R-AIR-01",
+       "R-WX-04",
+       "R-PILOT-01",
+       "R-SIZE-01",
+       "R-ROUTE-T",
+       "R-CONT-01",
+       "R-AREA-01"
+      ]
+     },
+     {
+      "id": "C2",
+      "label": "C2 (balanced, +0 h)",
+      "variant": "balanced",
+      "departure_offset_h": 0,
+      "departure_utc": "2026-11-25T08:00Z",
+      "distance_km": 47.22,
+      "eta_text": "4 h 15 min",
+      "worst_wind_bft": 7,
+      "worst_wind_at": "08:07 UTC (leg 1)",
+      "worst_gust_bft": null,
+      "worst_waves_m": null,
+      "rough_legs": 2,
+      "no_forecast_legs": 0,
+      "min_ukc_m": 4.6,
+      "fails": [
+       "R-WX-01"
+      ],
+      "warnings": [
+       "R-ZONE-03"
+      ],
+      "counts": {
+       "pass": 16,
+       "warn": 1,
+       "fail": 1,
+       "not_modelled": 13
+      },
+      "rules": [
+       {
+        "id": "R-WX-01",
+        "status": "fail",
+        "value": "max Beaufort 7 at 08:07 UTC (leg 1)",
+        "limit": "≤ Beaufort 6 (caution from 5)"
+       },
+       {
+        "id": "R-ZONE-03",
+        "status": "warn",
+        "value": "passes SCHOEN, MCM 3",
+        "limit": "passage allowed; check firing notices"
+       }
+      ],
+      "passed": [
+       "R-UKC-01",
+       "R-UKC-02",
+       "R-UKC-03",
+       "R-ZONE-01",
+       "R-ZONE-02",
+       "R-WIND-01",
+       "R-BUF-01",
+       "R-BUF-02",
+       "R-COLREG-09",
+       "R-AIR-01",
+       "R-WX-04",
+       "R-PILOT-01",
+       "R-SIZE-01",
+       "R-ROUTE-T",
+       "R-CONT-01",
+       "R-AREA-01"
+      ]
+     },
+     {
+      "id": "C3",
+      "label": "C3 (safest, +0 h)",
+      "variant": "safest",
+      "departure_offset_h": 0,
+      "departure_utc": "2026-11-25T08:00Z",
+      "distance_km": 47.22,
+      "eta_text": "4 h 15 min",
+      "worst_wind_bft": 7,
+      "worst_wind_at": "08:07 UTC (leg 1)",
+      "worst_gust_bft": null,
+      "worst_waves_m": null,
+      "rough_legs": 2,
+      "no_forecast_legs": 0,
+      "min_ukc_m": 4.6,
+      "fails": [
+       "R-WX-01"
+      ],
+      "warnings": [
+       "R-ZONE-03"
+      ],
+      "counts": {
+       "pass": 16,
+       "warn": 1,
+       "fail": 1,
+       "not_modelled": 13
+      },
+      "rules": [
+       {
+        "id": "R-WX-01",
+        "status": "fail",
+        "value": "max Beaufort 7 at 08:07 UTC (leg 1)",
+        "limit": "≤ Beaufort 6 (caution from 5)"
+       },
+       {
+        "id": "R-ZONE-03",
+        "status": "warn",
+        "value": "passes SCHOEN, MCM 3",
+        "limit": "passage allowed; check firing notices"
+       }
+      ],
+      "passed": [
+       "R-UKC-01",
+       "R-UKC-02",
+       "R-UKC-03",
+       "R-ZONE-01",
+       "R-ZONE-02",
+       "R-WIND-01",
+       "R-BUF-01",
+       "R-BUF-02",
+       "R-COLREG-09",
+       "R-AIR-01",
+       "R-WX-04",
+       "R-PILOT-01",
+       "R-SIZE-01",
+       "R-ROUTE-T",
+       "R-CONT-01",
+       "R-AREA-01"
+      ]
+     }
+    ],
+    "ranking": [
+     "C1",
+     "C2",
+     "C3"
+    ],
+    "recommended_id": null,
+    "least_bad_id": "C1",
+    "reasons": [
+     "C1 (shortest, +0 h) over C2 (balanced, +0 h): shorter (43.67 km vs 47.22 km)",
+     "C1 (shortest, +0 h) over C3 (safest, +0 h): shorter (43.67 km vs 47.22 km)"
+    ],
+    "scoring_rule": "any failed rule = not recommended; then fewer warnings, lower worst wind, lower waves, shorter (recommendation: requested departure only)",
+    "suggestion_id": null,
+    "suggestion_reason": null
+   },
+   "tool_calls": [],
+   "llm_calls": 1,
+   "retries": 0,
+   "problems": [],
+   "output": {
+    "recommended_id": null,
+    "explanation": "Both C1, C2, and C3 failed the R-WX-01 rule with a max Beaufort 7 wind at 08:07 UTC (leg 1), exceeding the limit of ≤ Beaufort 6 (caution from 5). They also received a warning for R-ZONE-03, passing SCHOEN, MCM 3, but this is within limits. Given that all candidates fail the critical R-WX-01 rule, C1 is the least bad option as it is the shortest route (43.67 km).",
+    "cited_rules": [
+     "R-WX-01",
+     "R-ZONE-03"
+    ]
+   },
+   "status": "ok",
+   "seconds": 4.29
+  }
+ ],
+ "status": "ok",
+ "stage": null,
+ "error": null,
+ "problems": [],
+ "result": {
+  "recommended_id": null,
+  "least_bad_id": "C1",
+  "recommended": {
+   "id": "C1",
+   "label": "C1 (shortest, +0 h)",
+   "variant": "shortest",
+   "departure_offset_h": 0,
+   "departure_utc": "2026-11-25T08:00Z",
+   "distance_km": 43.67,
+   "eta_text": "3 h 56 min",
+   "worst_wind_bft": 7,
+   "worst_wind_at": "08:07 UTC (leg 1)",
+   "worst_gust_bft": null,
+   "worst_waves_m": null,
+   "rough_legs": 6,
+   "no_forecast_legs": 0,
+   "min_ukc_m": 4.6,
+   "fails": [
+    "R-WX-01"
+   ],
+   "warnings": [
+    "R-ZONE-03"
+   ],
+   "counts": {
+    "pass": 16,
+    "warn": 1,
+    "fail": 1,
+    "not_modelled": 13
+   },
+   "rules": [
+    {
+     "id": "R-WX-01",
+     "status": "fail",
+     "value": "max Beaufort 7 at 08:07 UTC (leg 1)",
+     "limit": "≤ Beaufort 6 (caution from 5)"
+    },
+    {
+     "id": "R-ZONE-03",
+     "status": "warn",
+     "value": "passes SCHOEN, MCM 3",
+     "limit": "passage allowed; check firing notices"
+    }
+   ],
+   "passed": [
+    "R-UKC-01",
+    "R-UKC-02",
+    "R-UKC-03",
+    "R-ZONE-01",
+    "R-ZONE-02",
+    "R-WIND-01",
+    "R-BUF-01",
+    "R-BUF-02",
+    "R-COLREG-09",
+    "R-AIR-01",
+    "R-WX-04",
+    "R-PILOT-01",
+    "R-SIZE-01",
+    "R-ROUTE-T",
+    "R-CONT-01",
+    "R-AREA-01"
+   ]
+  },
+  "ranking": [
+   "C1",
+   "C2",
+   "C3"
+  ],
+  "suggestion": null,
+  "answer": "No candidate for the requested departure passes every rule; the least bad is C1 (shortest, +0 h) (not recommended). C1 (shortest, +0 h) over C2 (balanced, +0 h): shorter (43.67 km vs 47.22 km). C1 (shortest, +0 h) over C3 (safest, +0 h): shorter (43.67 km vs 47.22 km). Both C1, C2, and C3 failed the R-WX-01 rule with a max Beaufort 7 wind at 08:07 UTC (leg 1), exceeding the limit of ≤ Beaufort 6 (caution from 5). They also received a warning for R-ZONE-03, passing SCHOEN, MCM 3, but this is within limits. Given that all candidates fail the critical R-WX-01 rule, C1 is the least bad option as it is the shortest route (43.67 km). Not for navigation.",
+  "cited_rules": [
+   "R-WX-01",
+   "R-ZONE-03"
+  ],
+  "path": [
+   [
+    54.44958,
+    10.45165
+   ],
+   [
+    54.49254,
+    10.44005
+   ],
+   [
+    54.51063,
+    10.45165
+   ],
+   [
+    54.5355,
+    10.50579
+   ],
+   [
+    54.54907,
+    10.60247
+   ],
+   [
+    54.54907,
+    10.67982
+   ],
+   [
+    54.54002,
+    10.73396
+   ],
+   [
+    54.51063,
+    10.80358
+   ],
+   [
+    54.44958,
+    10.95053
+   ]
+  ]
+ },
+ "seconds": 24.3,
+ "llm_calls": 7,
+ "tool_calls": 13,
+ "comparison": {
+  "same": "same",
+  "verdict": "Same recommendation: the same route at the requested departure.",
+  "single_step": {
+   "recommended": false,
+   "kind": "shortest",
+   "label": "Shortest",
+   "distance_km": 43.67,
+   "eta_text": "3 h 56 min",
+   "fails": [
+    "R-WX-01"
+   ],
+   "warnings": [
+    "R-ZONE-03"
+   ],
+   "worst_wind_bft": 7,
+   "candidates": 2,
+   "seconds": 0.8,
+   "llm_calls": 0
+  },
+  "multi_agent": {
+   "seconds": 24.3,
+   "llm_calls": 7,
+   "status": "ok",
+   "recommended": false,
+   "label": "C1 (shortest, +0 h)",
+   "variant": "shortest",
+   "departure_offset_h": 0,
+   "distance_km": 43.67,
+   "eta_text": "3 h 56 min",
+   "fails": [
+    "R-WX-01"
+   ],
+   "warnings": [
+    "R-ZONE-03"
+   ],
+   "worst_wind_bft": 7,
+   "candidates": 3,
+   "suggestion": null
+  }
+ }
+}

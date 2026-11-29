@@ -202,7 +202,9 @@ check(f"3 candidates computed with progress events ({[(e['index'], e['kind']) fo
 kinds = [c["kind"] for c in result["candidates"]]
 dups = [e for e in progress if e.get("duplicate_of")]
 check(f"duplicates removed: kept {kinds}, dropped {[(e['kind'], e['duplicate_of']) for e in dups]}",
-      len(kinds) == len(set(kinds)) and len(kinds) + len(dups) + sum(bool(e.get("error")) for e in progress) == 3
+      len(kinds) == len(set(kinds))
+      and len(kinds) + len(dups) + sum(bool(e.get("error")) for e in progress)
+      == 3 + sum(not c.get("duplicate_of") for c in result["corridors"])     # + the ranked corridors
       and all(not any(c["path"] == o["path"] for o in result["candidates"] if o is not c) for c in result["candidates"]))
 rec = result["recommended"]
 check(f"recommended: {rec} (ranking {result['ranking']})",
@@ -347,5 +349,38 @@ try:
 finally:
     tools.DATA_SOURCE = "dummy"
     clock._frozen = frozen
+
+print("\n=== Alternative corridors (clearly different ways) ===")
+SAILBOAT = {"profile": "small_sailboat", "draft_m": 2.0, "margin_m": 1.0, "speed_kn": 6, "air_draught_m": 14,
+            "gust_limit_bft": 8, "weather": "show", "departure": DEPARTURE}
+FEHMARN = (54.45, 10.95, 54.50, 11.35)          # west of Fehmarn -> east of Fehmarn: two real ways
+c = voyage.corridors(*FEHMARN, SAILBOAT)
+check(f"west -> east of Fehmarn: a second corridor ({[(x['label'], x['shares_with_shortest_pct']) for x in c['corridors']]})",
+      len(c["corridors"]) >= 1 and c["note"] is None)
+check("every corridor shares less than 50 % of its length with the shortest route",
+      all(x["shares_with_shortest_pct"] < 50 for x in c["corridors"]))
+check("one of them goes through the Fehmarnsund (the shortest goes around)",
+      any("Fehmarnsund" in x["label"] for x in c["corridors"]))
+KIEL = (54.40, 10.20, 54.48, 10.30)             # inner Kiel Fjord: only one way
+k = voyage.corridors(*KIEL, SAILBOAT)
+check(f"Kiel Fjord: '{k['note']}'", not k["corridors"] and k["note"] == voyage.NO_CORRIDOR)
+res = [e for e in voyage.candidates(*FEHMARN, SAILBOAT)][-1]
+check("candidates: corridors as extra columns (distance, ETA, worst wind, min UKC, warnings, shared %)",
+      res["corridors"] and all(all(key in col for key in ("distance_km", "eta_text", "worst_wind_bft", "min_ukc_m",
+                                                          "warnings", "shares_with_shortest_pct")) for col in res["corridors"]))
+check("every corridor column passes the hard rules", all(not voyage._hard_fails(
+    voyage.checked_route(*FEHMARN, voyage.candidate_settings(col["kind"], SAILBOAT, list(FEHMARN)))["rule_check"])
+    for col in res["corridors"]))
+check(f"the single step ranks the corridors too ({res['ranking']})",
+      {c["kind"] for c in res["corridors"] if not c.get("duplicate_of")} <= set(res["ranking"]))
+check("a corridor that is the same route as a standard candidate is a duplicate, not ranked twice",
+      all(c["kind"] not in res["ranking"] for c in res["corridors"] if c.get("duplicate_of")))
+res_k = [e for e in voyage.candidates(*KIEL, SAILBOAT)][-1]
+check("one corridor only: the table says so", res_k["corridors"] == [] and res_k["corridor_note"] == voyage.NO_CORRIDOR)
+plan_c = voyage.passage_plan(*FEHMARN, "corridor_1", SAILBOAT)
+check(f"passage plan for a corridor ({plan_c['label']})", plan_c["label"].startswith("Corridor 1") and plan_c["waypoints"])
+ex = routing.explain(*FEHMARN, **{k2: v2 for k2, v2 in voyage.router_settings(
+    voyage.candidate_settings("corridor_1", SAILBOAT, list(FEHMARN))).items() if k2 not in ("weather", "departure", "speed_kn")})
+check("'Why this route?' for a corridor has the corridor step", ex["detour"][-1]["step"].startswith("+ alternative corridor"))
 
 print(f"\n{'all passed' if not failures else f'{failures} FAILED'}")

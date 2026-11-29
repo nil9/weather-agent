@@ -188,6 +188,65 @@ visibility, emissions and security.
 
 For analysis and learning only. Not for navigation.
 
+## Alternative corridors
+
+"Compare route candidates" also looks for up to **2 corridors that are clearly different** from the
+shortest route (for example through the Fehmarnsund vs. around Fehmarn): code routes again with an
+extra cost near the routes found so far and keeps a route only if it shares less than 50 % of its
+length with each of them (within 2 km) and passes every hard rule. They appear as extra columns
+(distance, ETA, worst weather, min UKC, warnings, "shares X % with Shortest"), in their own colours
+on the map (legend under the table), and can be chosen like any candidate (passage plan, chat). They
+are ranked like the other candidates (code only); a corridor that is the same route as a standard
+candidate is shown as "same route as …". If there is no
+second way: "no clearly different corridor found".
+
+## Multi-agent voyage planning (Route tab: "Plan with agents")
+
+A learning example of agents handing work to each other, following the APEM stages of voyage
+planning (appraisal, planning; execution and monitoring are not modelled). The principle stays:
+**code decides and checks, LLMs plan and explain.**
+
+| Stage | Who | Tools (its own only) | Hands over |
+|---|---|---|---|
+| Appraisal | LLM | vessel profile, route area, weather along the route, zones, depth (read-only, code) | key facts (each checked against the tools), 1–6 concerns, summary |
+| Planner | LLM | forecast window, `compute_candidate(variant, departure_offset_h)` (max 5) | the candidate ids to check |
+| Checker | code only | rulebook (`rule_checker`), ranking (`voyage.score`) | every candidate's rule check, ranking, recommended id |
+| Explainer | LLM | `get_rule` | explains the checker's recommendation (explain only: the ranking stays in code), with rule ids |
+| Orchestrator | code | — | runs the stages, checks every hand-over, enforces limits, writes the trace |
+
+- Every hand-over is a JSON object checked against a schema in `agents/schemas.py`, plus code checks:
+  copied facts must equal the tool values, ids must exist, numbers must come from the input or tool
+  results, no safety claims ("safe route", "ensures"), cited rule ids must exist. Invalid output gets
+  one retry; then the run stops with "Stopped at the <stage> stage: …". If only a safety claim is left
+  after the retry, its sentences are dropped (as in the chat).
+- Limits: LLM calls and tool calls per agent (tools are closed for the last two calls), 180 s per run.
+- The **single step's whole candidate set** (shortest, balanced, safest and the corridors) is always
+  checked at the requested departure; code adds what the planner leaves out. So "Agents vs. single
+  step" compares the same candidates, and the only difference is the planner's departure
+  exploration (later departures, shown as a suggestion).
+- **Flexible departure window** (Route tab "flexible departure (h)", 0–48 h, default 12): how much
+  later the planner may depart. The recommendation is always for the requested departure; a later
+  departure that ranks better is shown next to it as a **suggestion**, never instead of it.
+- **Wording**: every fact and rule comes with its status (pass / warn / fail). Evaluative words
+  ("insufficient", "exceeds", "too rough", "too shallow" …) are only allowed about a fact whose
+  status is warn or fail; otherwise the hand-over gets one retry, then the sentence is dropped.
+- Code writes why the recommended candidate ranks first; the explainer's claims about rules
+  ("avoids R-WX-01") and about other candidates ("fewer warnings than C2") must match the numbers.
+- The planner can also request the **alternative corridors** (`get_corridors`, variants
+  `corridor_1` / `corridor_2`); the checker ranks them like all others.
+- APEM coverage: appraisal and planning are modelled; execution and monitoring (during the voyage)
+  are not. Stage by stage: `docs/architecture.md`, section 7.
+- Each agent can use its own model: `AGENT_MODEL_APPRAISAL`, `AGENT_MODEL_PLANNER`,
+  `AGENT_MODEL_EXPLAINER` (default `qwen2.5:7b`).
+- Every run writes a trace to `reports/agent_runs/<run id>.json`: per stage the input, each tool call
+  (arguments, result, seconds), the output, retries and time. The Route tab shows it as a timeline;
+  open a step to see what it received, which tools it called and what it returned.
+- Afterwards the same points go through the single-step recommendation ("Compare route
+  candidates", code only) and the panel compares both: same route? same departure? time and LLM calls.
+- Tests: `python test_agents.py` (offline, a fake LLM plays the agents: hand-overs, schema failures,
+  retries, own tools, limits, comparison); `python test_agents.py --live` adds one real run with Ollama
+  in the current data mode.
+
 ## Data sources and licences
 
 - Coastline: Natural Earth 1:10m land (public domain; `data/land_kiel_bay.geojson`, 9.0–13.3° E, 53.8–55.8° N).
@@ -218,7 +277,7 @@ For analysis and learning only. Not for navigation.
 | `tools.py` | The 6 tools (stations, observations, data quality, Holt-Winters forecast, sea-point estimate, write report) and their JSON specs |
 | `agent.py` | The agent loop: LLM → tool call → result → LLM … → final answer |
 | `test_tools.py` | Calls each tool once and prints the result |
-| `app.py` | Small FastAPI server (localhost only): the map page at `/`, the forecast JSON at `/api/forecast`, a clicked point at `/api/forecast_at`, the chat at `POST /api/chat`, the default departure at `/api/clock` |
+| `app.py` | Small FastAPI server (localhost only): the map page at `/`, the forecast JSON at `/api/forecast`, a clicked point at `/api/forecast_at`, the chat at `POST /api/chat`, the default departure at `/api/clock`, the multi-agent run at `/api/agent_plan` (streamed) |
 | `chat.py` | Chat logic: topic gate, read-only tool loop, answer checks (numbers, verdicts, required tools) |
 | `clock.py` | The one place that reads the current time (`clock.now()`): real data the real time, dummy data the dummy calendar (first forecast day, 08:00 UTC, shown in the Route tab as "Dummy time: …"); tests freeze it |
 | `test_chat.py` | Chat regression tests in both data modes: the chips and note of each mode, normal, off-topic, clicked-point and regression questions; answers checked against the tools, no internal names or ISO dates, verdicts only for the named days (`--runs N`, `--source dummy/real/both`) |
@@ -231,6 +290,8 @@ For analysis and learning only. Not for navigation.
 | `rule_checker.py` | Loads the rulebook and the profiles; checks a route against every rule (pass / warn / fail / not modelled) |
 | `voyage.py` | Route candidates, the recommendation (scored in code), the passage plan and its GPX export |
 | `test_voyage.py` | Offline tests: rulebook, rule check, profiles, candidates, recommendation, passage plan, GPX |
+| `agents/` | Multi-agent voyage planning: `orchestrator.py` (code), `appraisal.py`, `planner.py`, `explainer.py` (LLM), `checker.py`, `compare.py` (code), shared `llm_agent.py`, `schemas.py`, `checks.py`, `context.py` |
+| `test_agents.py` | Agent tests with a fake LLM (offline); `--live`: one real run |
 | `docs/Ship_Voyage_Planning.pdf` | The source document of the rulebook |
 | `docs/architecture.md` | Diagrams and build progress |
 | `reports/logs/` | Saved outputs of experiment, comparison and chat-test runs |

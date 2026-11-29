@@ -1,0 +1,100 @@
+Tiny unnamed zones (< 1 ha): blocked, but without a buffer: way/138783313 (firing, 0.51 ha), way/138783320 (firing, 0.49 ha), way/1417176935 (no_entry, 0.20 ha)
+=== Schemas (agents/schemas.py) ===
+PASS  a valid hand-over passes
+PASS  missing key named
+PASS  wrong type named
+PASS  extra key refused
+PASS  too many items
+PASS  enum checked (topic: 'storm' is not one of ['weather', 'depth', 'zones', 'forecast', 'bridges', 'other'])
+PASS  integer is not boolean
+
+=== A full run with the fake LLM: hand-overs ===
+PASS  status ok (None)
+PASS  four stages in order
+PASS  the planner receives exactly the appraisal's hand-over
+PASS  the checker receives exactly the planner's hand-over
+PASS  the explainer receives exactly the checker's hand-over
+PASS  the checker is code only (no LLM call, no model)
+PASS  each agent ran on its own model
+PASS  each agent is offered only its own tools
+PASS  the checker's ranking is voyage.score's
+PASS  answer: the explanation + 'Not for navigation.'
+PASS  the trace counts the LLM calls
+PASS  every step has input, output and seconds
+
+=== Schema failures: one retry, then stop ===
+PASS  a wrong fact is caught and fixed in the one retry
+PASS  the retry is one more LLM call of the same agent
+PASS  not JSON twice -> stop at the appraisal (Stopped at the appraisal stage: invalid hand-over after one retry.)
+PASS  nothing after a failed stage runs
+PASS  the trace keeps the problems
+PASS  schema problems named (missing keys)
+PASS  valid shape but no tools called: caught ('call these tools first')
+PASS  planner: invented ids refused, then stop (Stopped at the planner stage: invalid hand-over after one retry.)
+PASS  explainer: another recommendation than the checker's is refused (code decides)
+PASS  explainer: an invented number is refused
+PASS  explainer: a safety claim is refused, then (only problem left) its sentence is dropped, like the chat
+PASS  explainer: a claim AND an invented number: no repair, the run stops
+PASS  explainer: 'no warnings' for a candidate with warnings is refused
+
+=== Own tools only, limits ===
+PASS  another agent's tool is refused ('not one of your tools')
+PASS  ... and the run goes on (the model can correct itself)
+PASS  endless tool calls stop at the limits (Stopped at the planner stage: no valid hand-over within 8 LLM calls.)
+PASS  at most 5 candidates are computed
+PASS  the run's time limit stops it with a clear message (Stopped at the appraisal stage: the run's time limit was reached.)
+PASS  no route: stop before any LLM call (Stopped at the request stage: no route between these points: Outside the routing area.)
+PASS  an invalid request stops with the schema problems
+
+=== Trace file, checker (code) ===
+PASS  trace written inside reports/ (reports/agent_runs/20261128-183109-6d85.json)
+PASS  compute_candidate: the same request gives the same id
+PASS  compute_candidate: an unknown variant is an error
+PASS  checker: the same rule check as the single-step candidates (shortest, +0 h)
+
+=== Phase 2: visible trace (progress events, endpoint, page) ===
+PASS  events: each stage starts and ends, in order
+PASS  events: tool calls come between their stage's start and end
+PASS  events: the last one is the result with the whole trace
+PASS  /api/agent_plan streams events, then the result (ok, 18 lines)
+PASS  page: 'Plan with agents' button, a timeline per agent, expandable steps (received / tool calls / returned)
+
+=== Phase 3: comparison with the single-step recommendation ===
+PASS  shortest +0 h: 'same' (Same recommendation: the same route at the same departure.)
+PASS  safest +0 h: 'different' (Different recommendation: the agents chose C1 (safest, +0 h), the single step the shortest route.)
+PASS  shortest +6 h: 'same route, later' (Same route, but the agents chose a departure 6 h later.)
+PASS  the single step uses no LLM and reports its time
+PASS  the agents' side: time, LLM calls, candidates
+PASS  the same single-step recommendation as 'Compare route candidates'
+PASS  a failed run: no comparison verdict, the single step still shown
+PASS  no route at all: no comparison
+PASS  page: comparison table (recommendation, time, LLM calls)
+
+=== Live run (dummy data, Ollama) ===
+   stage: appraisal start
+   tool: appraisal get_vessel_profile
+   tool: appraisal get_route_area
+   tool: appraisal get_weather_along_route
+   tool: appraisal get_zones_near_route
+   tool: appraisal get_depth_situation
+   stage: appraisal ok
+   stage: planner start
+   tool: planner get_forecast_window
+   tool: planner compute_candidate
+   tool: planner compute_candidate
+   tool: planner compute_candidate
+   tool: planner compute_candidate
+   stage: planner ok
+   stage: checker start
+   stage: checker ok
+   stage: explainer start
+   stage: explainer ok
+   comparison:  start
+   -> ok in 23.5 s, 9 LLM calls; C1 (shortest, +0 h) ranks first due to its shorter duration compared to C2 and C4. However, it fails the R-WX-01 rule with a maximum Beaufort scale of 7 at 08:07 UTC (leg 1), which exceeds the limit of Beaufort 6 (caution from 5). C2 and C4 also fail the same rule, but C1 is not recommended due to the higher wind speed at the critical time. C2 and C4 both have one warning for passing SCHOEN, MCM 3, but this is not enough to outweigh the failed rule. The least bad candidate, C1, is not recommended due to the Beaufort 7 wind condition. Not for navigation.
+PASS  live: a full run passes every hand-over (None)
+PASS  live: within 180 s (23.5 s)
+   comparison: Same recommendation: the same route at the same departure. Agents 23.5 s / 9 LLM calls; single step 0.7 s / 0 LLM calls
+PASS  live: the comparison is there
+   trace: reports/agent_runs/20261128-183121-11d3.json
+
+all passed

@@ -1,0 +1,184 @@
+{
+ "run_id": "20261129-205838-a1ba",
+ "started_utc": "2026-11-29T20:58:38Z",
+ "data_source": "real",
+ "request": {
+  "from_lat": 54.45,
+  "from_lon": 10.45,
+  "to_lat": 54.45,
+  "to_lon": 10.95,
+  "settings": {
+   "profile": "small_sailboat",
+   "draft_m": 2.0,
+   "margin_m": 1.0,
+   "speed_kn": 6,
+   "air_draught_m": 14,
+   "gust_limit_bft": 8,
+   "wind_limit_bft": 6,
+   "waves_limit_m": 1.5
+  }
+ },
+ "models": {
+  "appraisal": "qwen2.5:7b",
+  "planner": "qwen2.5:7b",
+  "explainer": "qwen2.5:7b"
+ },
+ "limits": {
+  "run_seconds": 180,
+  "max_candidates": 5
+ },
+ "steps": [
+  {
+   "agent": "appraisal",
+   "kind": "llm",
+   "model": "qwen2.5:7b",
+   "input": {
+    "from": [
+     54.45,
+     10.45
+    ],
+    "to": [
+     54.45,
+     10.95
+    ],
+    "profile": "small_sailboat",
+    "departure_utc": "2026-11-29T20:57Z"
+   },
+   "tool_calls": [
+    {
+     "name": "get_vessel_profile",
+     "args": {
+      "profile": "small_sailboat"
+     },
+     "seconds": 0.44,
+     "result": "{\"profile\": \"Small sailboat\", \"draft_m\": 2.0, \"margin_m\": 1.0, \"squat_m\": 0.0, \"required_depth_m\": 3.0, \"air_draught_m\": 14, \"speed_kn\": 6, \"wind_limit_bft\": 6, \"waves_limit_m\": 1.5, \"gust_limit_bft\": 8, \"rule_status\": {\"R-AIR-01\": \"pass\", \"R-UKC-02\": \"pass\"}}"
+    },
+    {
+     "name": "get_route_area",
+     "args": {
+      "departure_utc": "2026-11-29T20:57Z",
+      "from": [
+       54.45,
+       10.45
+      ],
+      "to": [
+       54.45,
+       10.95
+      ]
+     },
+     "seconds": 0.0,
+     "result": "{\"start\": \"54.45\\u00b0 N, 10.45\\u00b0 E\", \"destination\": \"Orth (Fehmarn)\", \"straight_line_km\": 32.25, \"shortest_water_route_km\": 43.67, \"eta_text\": \"3 h 56 min\", \"via\": [], \"narrow_passages_used\": [], \"detour_side\": \"north\", \"rule_status\": {\"R-COLREG-09\": \"pass\", \"R-AREA-01\": \"pass\", \"R-CONT-01\": \"pass\"}}"
+    },
+    {
+     "name": "get_weather_along_route",
+     "args": {
+      "from": [
+       54.45,
+       10.45
+      ],
+      "to": [
+       54.45,
+       10.95
+      ],
+      "departure_utc": "2026-11-29T20:57Z"
+     },
+     "seconds": 0.0,
+     "result": "{\"departure_utc\": \"2026-11-29T20:57Z\", \"forecast_start_utc\": \"2026-11-29T00:00Z\", \"forecast_end_utc\": \"2026-12-02T23:00Z\", \"legs\": 15, \"worst\": {\"leg\": 8, \"time_utc\": \"2026-11-29T22:54Z\", \"wind_bft\": 4, \"gust_bft\": 4, \"waves_m\": 0.38, \"status\": \"green\"}, \"rough_legs\": 0, \"no_forecast_legs\": 0, \"limits\": {\"wind_limit_bft\": 6, \"waves_limit_m\": 1.5, \"caution_from_bft\": 5, \"caution_waves_m\": 1.0}, \"source\": \"Open-Meteo.com Forecast + Marine (CC BY 4.0)\", \"note\": null, \"forecast_covers_whole_trip\": true, \"wind_above_limit_somewhere\": false, \"rule_status\": {\"R-WX-01\": \"pass\", \"R-WX-02\": \"pass\", \"R-WX-03\": \"pass\", \"R-WX-04\": \"pass\"}}"
+    },
+    {
+     "name": "get_zones_near_route",
+     "args": {
+      "from": [
+       54.45,
+       10.45
+      ],
+      "to": [
+       54.45,
+       10.95
+      ],
+      "departure_utc": "2026-11-29T21:00Z"
+     },
+     "seconds": 0.0,
+     "result": "{\"zones_avoided\": [\"Schie\\u00dfgebiet Putlos\", \"Schie\\u00dfgebiet Todendorf\"], \"zones_crossed\": [], \"wind_farms_avoided\": [], \"wind_farms_crossed\": [], \"exercise_areas_crossed\": [\"SCHOEN\", \"MCM 3\"], \"nearest_zone\": \"Schie\\u00dfgebiet Todendorf\", \"nearest_zone_km\": 0.62, \"rule_status\": {\"R-ZONE-01\": \"pass\", \"R-ZONE-02\": \"pass\", \"R-ZONE-03\": \"warn\", \"R-WIND-01\": \"pass\", \"R-BUF-01\": \"pass\", \"R-BUF-02\": \"pass\"}}"
+    },
+    {
+     "name": "get_depth_situation",
+     "args": {
+      "from": [
+       54.45,
+       10.45
+      ],
+      "to": [
+       54.45,
+       10.95
+      ],
+      "departure_utc": "2026-11-29T21:00Z"
+     },
+     "seconds": 0.0,
+     "result": "{\"min_depth_m\": 6.6, \"required_depth_m\": 3.0, \"ukc_m\": 4.6, \"spare_over_required_m\": 3.6, \"min_depth_at\": [54.45021, 10.94902], \"depth_rule_extra_km\": 0.0, \"enough_depth_everywhere\": true, \"rule_status\": {\"R-UKC-01\": \"pass\", \"R-UKC-02\": \"pass\", \"R-UKC-03\": \"pass\"}}"
+    }
+   ],
+   "llm_calls": 3,
+   "retries": 1,
+   "problems": [
+    [
+     "concerns[3].topic: 'wind' is not one of ['weather', 'depth', 'zones', 'forecast', 'bridges', 'other']"
+    ],
+    [
+     "worst_wind_bft: you wrote None, the tool says 4",
+     "do not claim safety or guarantees (ensuring); only report the tool results and the verdict",
+     "evaluative wording without a warn/fail status: 'exceeds' in \"Minimum depth is 6.6 m, which exceeds the required depth of 3.0 m by 3.6 m.\" - the rules it is about (R-UKC-01, R-UKC-02, R-UKC-03) are not warn/fail; use neutral words or report the status"
+    ]
+   ],
+   "output": null,
+   "status": "failed",
+   "rejected": [
+    "{\n    \"draft_m\": 2.0,\n    \"required_depth_m\": 3.0,\n    \"min_depth_m\": 6.6,\n    \"worst_wind_bft\": null,\n    \"wind_limit_bft\": 6,\n    \"forecast_end_utc\": \"2026-12-02T23:00Z\",\n    \"zones_avoided\": [\"Schießgebiet Putlos\", \"Schießgebiet Todendorf\"],\n    \"concerns\": [\n        {\"topic\": \"depth\", \"text\": \"Minimum depth is 6.6 m, which exceeds the required depth of 3.0 m by 3.6 m.\"},\n        {\"topic\": \"zones\", \"text\": \"Avoided restricted zones include Schießgebiet Putlos and Schießgebiet Todendorf, with the nearest zone being 0.62 km away.\"},\n        {\"topic\": \"forecast\", \"text\": \"Weather forecast covers the entire trip, with no legs without forecast.\"},\n        {\"topic\": \"wind\", \"text\": \"Worst wind along the route is 4 bft, below the limit of 6 bft.\"},\n        {\"topic\": \"depth\", \"text\": \"Spare over required depth is 3.6 m, ensuring sufficient under-keel clearance.\"}\n    ],\n    \"summary\": \"The voyage has sufficient depth and avoids critical zones, with a weather forecast covering the entire trip. However, the minimum depth is significantly higher than required.\"\n}",
+    "{\n    \"draft_m\": 2.0,\n    \"required_depth_m\": 3.0,\n    \"min_depth_m\": 6.6,\n    \"worst_wind_bft\": null,\n    \"wind_limit_bft\": 6,\n    \"forecast_end_utc\": \"2026-12-02T23:00Z\",\n    \"zones_avoided\": [\"Schießgebiet Putlos\", \"Schießgebiet Todendorf\"],\n    \"concerns\": [\n        {\"topic\": \"depth\", \"text\": \"Minimum depth is 6.6 m, which exceeds the required depth of 3.0 m by 3.6 m.\"},\n        {\"topic\": \"zones\", \"text\": \"Avoided restricted zones include Schießgebiet Putlos and Schießgebiet Todendorf, with the nearest zone being 0.62 km away.\"},\n        {\"topic\": \"forecast\", \"text\": \"Weather forecast covers the entire trip, with no legs without forecast.\"},\n        {\"topic\": \"weather\", \"text\": \"Worst wind along the route is 4 bft, below the limit of 6 bft.\"},\n        {\"topic\": \"depth\", \"text\": \"Spare over required depth is 3.6 m, ensuring sufficient under-keel clearance.\"}\n    ],\n    \"summary\": \"The voyage has sufficient depth and avoids critical zones, with a weather forecast covering the entire trip. However, the minimum depth is significantly higher than required.\"\n}"
+   ],
+   "error": "invalid hand-over after one retry",
+   "seconds": 21.71
+  }
+ ],
+ "status": "failed",
+ "stage": "appraisal",
+ "error": "Stopped at the appraisal stage: invalid hand-over after one retry.",
+ "problems": [
+  "worst_wind_bft: you wrote None, the tool says 4",
+  "do not claim safety or guarantees (ensuring); only report the tool results and the verdict",
+  "evaluative wording without a warn/fail status: 'exceeds' in \"Minimum depth is 6.6 m, which exceeds the required depth of 3.0 m by 3.6 m.\" - the rules it is about (R-UKC-01, R-UKC-02, R-UKC-03) are not warn/fail; use neutral words or report the status"
+ ],
+ "result": null,
+ "seconds": 21.8,
+ "llm_calls": 3,
+ "tool_calls": 5,
+ "comparison": {
+  "same": null,
+  "verdict": "No comparison: Stopped at the appraisal stage: invalid hand-over after one retry.",
+  "single_step": {
+   "recommended": true,
+   "kind": "shortest",
+   "label": "Shortest",
+   "kinds": [
+    "shortest",
+    "balanced",
+    "safest"
+   ],
+   "distance_km": 43.67,
+   "eta_text": "3 h 56 min",
+   "fails": [],
+   "warnings": [
+    "R-ZONE-03"
+   ],
+   "worst_wind_bft": 4,
+   "candidates": 1,
+   "seconds": 0.7,
+   "llm_calls": 0
+  },
+  "multi_agent": {
+   "seconds": 21.8,
+   "llm_calls": 3,
+   "status": "failed"
+  }
+ }
+}

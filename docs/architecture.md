@@ -79,7 +79,15 @@ Python tools do every calculation. The local LLM only picks which tools to call 
 | 40 | **Dummy time** — with dummy data, `clock.now()` follows the dummy calendar (the first forecast day, 08:00 UTC): the app's default departure, the chat's "today" and the router use the same clock; `/api/clock` gives it to the page, and the Route tab shows "Dummy time: Wed 25 Nov 08:00 UTC (synthetic scenario)" next to the departure. Real data keeps the real now | ✅ Done |
 | 41 | **Chat intent fixes** — safety words are typo-tolerant like the day words (`chat.safety_word()`: at most 1 edit, e.g. tsafe / saef / safty, also German sicher / gefährlich; close real words like "save" never match); a clause with a safety word is a safety question even with route words ("how tsafe is the travel path" → weather along the route); if the intent is unclear ("why" and "safe" in one clause, or only "is my route ok?") the chat asks back: "Do you mean how safe the weather is along your route, or why the route goes this way?" with two clickable chips (`choices`); repeated sentences are removed from code-built answers (`chat.without_repeats()`) | ✅ Done |
 
-*Last updated: end of step 41.*
+| 42 | **Multi-agent voyage planning (APEM)** — `agents/`, one file per agent: appraisal (LLM, 5 read-only fact tools) → planner (LLM, `compute_candidate` with variant + departure offset, max 5) → checker (code only: rulebook + `voyage.score`) → explainer (LLM, `get_rule`, must recommend the checker's first candidate and cite rule ids); the orchestrator (code) validates every hand-over against `agents/schemas.py` (one retry inside each LLM agent, then stop), enforces limits (LLM / tool calls per agent, 180 s per run), lets each agent use its own model (`AGENT_MODEL_<NAME>`) and writes the trace to `reports/agent_runs/`; Route tab: "Plan with agents" with a live timeline (expand a step: received / tool calls / returned) and a comparison with the single-step recommendation (same route? time, LLM calls); `test_agents.py` (fake LLM offline, `--live` per data mode) | ✅ Done |
+
+| 43 | **Agents after review** — the explainer only explains (the ranking stays in code); the **baseline** (shortest, departing as requested) is always checked: code adds it if the planner leaves it out (`planner.ensure_baseline`); **flexible departure window** setting (`departure_window_h`, 0–48 h, default 12, Route tab "flexible departure (h)"): the planner may only depart that much later; the recommendation is always for the requested departure, a later one that ranks better is shown next to it as a **suggestion** (`suggestion_id`, `suggestion_reason`), never instead; **wording** — every appraisal tool returns the pass / warn / fail status of the rules behind its facts, the checker gives every candidate's failed / warned / passed rules, and evaluative words (insufficient, exceeds, too rough, too shallow …) are refused unless the fact's status is warn / fail (`checks.wording_problems`; one retry, then the sentence is dropped); APEM coverage checked against `docs/Ship_Voyage_Planning.txt` (section 7) | ✅ Done |
+
+| 44 | **Fixes after browser testing + corridors** — explainer checks: "Beaufort 5 … exceeding Beaufort 8" refused (every word form; the first value must be above the last), "C1 avoids R-WX-01" must match C1's status, "fewer warnings / lower wind / shorter than C2" must match the numbers; why the recommendation ranks first is a **code-built sentence** (`orchestrator.ranking_sentence`); "Why this route?": a step never goes below the one before (same trip: the shorter later route counts for the earlier steps, e.g. coaster Heiligenhafen → Falster −0.32 km → 0.0); **alternative corridors** (`voyage.corridors`, `routing.route(avoid_paths=…)`): up to 2 ways sharing < 50 % of their length (within 2 km) with the shortest route, every hard rule passed, else "no clearly different corridor found"; extra columns in the candidates table (shared %, map colours, legend; not ranked), planner variants `corridor_1/2` + tool `get_corridors`, the checker ranks them like all others; chat: questions about data we don't have (history, incidents, traffic, tides, currents, ice, fog) start with "No historical data for this path: …", then "What is available (…)"; code-built route-weather answers state each fact once | ✅ Done |
+
+| 45 | **Same candidate set** — the single step ranks the corridors too (code only; a corridor equal to a standard candidate is a duplicate); the agents always check the single step's whole set at the requested departure (code adds what the planner leaves out: `planner.ensure_standard_set`, trace `added_by_code`), so the planner's job is the departure exploration; "Agents vs. single step" shows the candidate set at the requested departure and the later departures explored | ✅ Done |
+
+*Last updated: end of step 45.*
 
 `experiments.py` doesn't change the diagrams. It imports `agent.py`, swaps the task, the system prompt
 or entries in `agent.TOOL_FUNCTIONS`, and redirects `write_report` to `reports/experiment_<scenario>.md`.
@@ -123,6 +131,15 @@ flowchart LR
     voyage["voyage.py<br/>candidates, recommendation (score),<br/>passage plan, GPX"]
     routedata[("data/depth_kiel_bay.npz<br/>data/restricted_zones_kiel_bay.geojson<br/>data/wind_farms_kiel_bay.geojson<br/>data/bridges_kiel_bay.geojson")]
     web["web/index.html<br/>Leaflet + OSM tiles (dark filter)<br/>Forecast / Ask tabs"]
+    subgraph AGENTS["agents/ (multi-agent voyage planning)"]
+        orch["orchestrator.py (code)<br/>stages, schema checks,<br/>limits, trace"]
+        appr["appraisal.py (LLM)<br/>5 fact tools"]
+        plann["planner.py (LLM)<br/>compute_candidate"]
+        achk["checker.py (code only)<br/>rule check + ranking"]
+        expl["explainer.py (LLM)<br/>get_rule"]
+        acmp["compare.py (code)<br/>vs. single step"]
+    end
+    traces[("reports/agent_runs/<br/>one trace per run")]
     browser(["Browser"])
 
     %% where the observations come from
@@ -178,10 +195,27 @@ flowchart LR
     chat -->|"rule report, recommendation<br/>(read-only tool + code answers)"| voyage
     land -->|"land/sea check"| tools
 
+    %% multi-agent voyage planning
+    app -->|"GET /api/agent_plan (streamed)"| orch
+    orch -->|"request"| appr
+    appr -->|"appraisal (schema-checked)"| plann
+    plann -->|"plan"| achk
+    achk -->|"checked"| expl
+    expl -->|"explanation"| orch
+    appr -->|"messages + own tools"| llm
+    plann --> llm
+    expl --> llm
+    appr -->|"shortest route, explain"| routing
+    plann -->|"route per candidate"| voyage
+    achk -->|"check_route, score"| voyage
+    acmp -->|"candidates() (no LLM)"| voyage
+    orch --> acmp
+    orch -->|"writes"| traces
+
     classDef done fill:#d4edda,stroke:#28a745,color:#155724
     classDef todo fill:#f1f3f5,stroke:#adb5bd,color:#495057,stroke-dasharray: 5 5
     classDef switchnode fill:#fff3cd,stroke:#d39e00,color:#664d03
-    class gen,data,tools,agent,llm,app,web,chat,compare,real,realdata,omcache,brightsky,openmeteo,outdummy,outreal,routing,land,emodnet,overpass,dlroute,routedata,rulebook,checker,voyage done
+    class gen,data,tools,agent,llm,app,web,chat,compare,real,realdata,omcache,brightsky,openmeteo,outdummy,outreal,routing,land,emodnet,overpass,dlroute,routedata,rulebook,checker,voyage,orch,appr,plann,achk,expl,acmp,traces done
     class dsswitch switchnode
 ```
 
@@ -414,3 +448,71 @@ sequenceDiagram
   go to `reports/model_comparison.json`, which the page shows as "Model comparison".
 - The numbers are the same whichever model wins (the tools compute them); the models differ
   only in how they use the tools.
+
+## 6. Multi-agent voyage planning (`agents/`, sequence)
+
+```mermaid
+sequenceDiagram
+    participant B as Browser (Route tab)
+    participant O as Orchestrator (code)
+    participant A as Appraisal (LLM)
+    participant P as Planner (LLM)
+    participant C as Checker (code)
+    participant E as Explainer (LLM)
+    participant S as compare.py (code)
+    B->>O: GET /api/agent_plan (points + settings)
+    O->>O: request schema, a route exists? (else stop, no LLM)
+    O->>A: request
+    A->>A: 5 fact tools (vessel, area, weather, zones, depth)
+    A-->>O: appraisal JSON (schema + facts = tool values; 1 retry)
+    O->>P: appraisal
+    P->>P: get_forecast_window, compute_candidate x N (max 5)
+    P-->>O: plan JSON (ids must exist; 1 retry)
+    O->>C: plan
+    C-->>O: checked JSON (rule check, voyage.score ranking)
+    O->>E: checked
+    E->>E: get_rule (optional)
+    E-->>O: explanation JSON (must recommend the checker's first; numbers from input; 1 retry)
+    O->>S: same points, single-step candidates (no LLM)
+    S-->>O: comparison
+    O-->>B: events while running, then the trace (also in reports/agent_runs/)
+```
+
+Every arrow back to the orchestrator is a hand-over checked against `agents/schemas.py`. A stage that
+fails its one retry, or a limit (LLM calls / tool calls per agent, 180 s per run), stops the run with
+"Stopped at the <stage> stage: …"; nothing after it runs. Each agent sees only its own tools.
+
+## 7. APEM coverage (checked against `docs/Ship_Voyage_Planning.txt`)
+
+IMO A.893(21) plans a voyage in four stages, with monitoring feeding back into the plan (a loop).
+What the project covers, stage by stage (✅ modelled, ◐ partly, ✗ not modelled):
+
+| Stage | What the document asks for | Here |
+|---|---|---|
+| 1 Appraisal | charts / ENCs, sailing directions, lights, NtM | ✗ (OSM zones, EMODnet depth instead; R-ENC-01, R-NTM-01 not modelled) |
+| | weather forecasts | ✅ wind / gusts / waves at each leg's passing time (appraisal tool) |
+| | ice forecasts, tide and current tables | ✗ (R-ICE-01, R-CUR-01) |
+| | routeing guides, port and pilotage requirements | ◐ Route T, Baltimax, pilot advisories (R-ROUTE-T, R-SIZE-01, R-PILOT-01); TSS, compulsory pilotage ✗ |
+| | ship's condition: draught, air draught | ✅ vessel profile (draft, squat, air draught, limits) |
+| | trim, manoeuvring data, cargo, fuel, crew | ✗ |
+| 2 Planning | track berth to berth, waypoints, courses | ✅ route, passage plan (waypoints, courses, ETA), GPX |
+| | turn radii, wheel-over points, clearing bearings / parallel index | ✗ |
+| | safety contour and depth, UKC | ✅ R-UKC-01/02/03 (draft + squat + margin) |
+| | no-go areas | ✅ restricted zones, wind farms, buffers (R-ZONE, R-WIND, R-BUF) |
+| | speed limits, reporting / VHF points, pilot boarding | ✗ (R-REP-01, R-PILOT-02) |
+| | abort and contingency points | ◐ port of refuge per leg (R-CONT-01) |
+| | candidates and a choice | ✅ standard set + corridors (code), later departures (planner agent), checker (code) |
+| 3 Execution | fix ETD and ETA | ◐ ETA per candidate; ETD = the requested departure, later ones only as a suggestion |
+| | confirm tidal and current windows | ✗ |
+| | update the plan with the latest weather and warnings | ◐ the forecast at planning time (R-WX-04: whole passage covered); no re-planning underway; warnings (NtM, firing notices) ✗ |
+| | brief bridge team and pilot, equipment and engine readiness | ✗ |
+| 4 Monitoring | position fixing, cross-track error, UKC margin underway | ✗ |
+| | compare actual against forecast conditions | ✗ |
+| | amend the plan when something changes (the feedback loop) | ✗ |
+| — | the master approves the plan before departure | ✗ (no approval step; "Not for navigation") |
+
+**Still missing:** execution and monitoring. Both happen during the voyage. They need a live ship position (AIS or GNSS),
+fresh observations along the way and a re-planning loop. The natural next agent would be a **monitoring agent**: it
+compares the latest forecast or observations with the plan's legs and asks the planner to re-plan when a rule's status
+changes (pass → warn / fail). The tidal and current windows of the execution stage need current data that this
+project doesn't have (R-CUR-01).

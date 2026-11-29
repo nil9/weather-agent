@@ -150,7 +150,8 @@ class RouteRequest(BaseModel):
     gust_limit_bft: int = Field(rule_checker.DEFAULT_GUST_LIMIT_BFT, ge=1, le=12)
     air_draught_m: float = Field(rule_checker.DEFAULT_AIR_DRAUGHT_M, ge=0.5, le=80)
     profile: str | None = Field(None, max_length=40)       # vessel profile (squat Cb, dwt for the rules)
-    candidate: Literal["shortest", "balanced", "safest"] | None = None    # chosen in "Compare route candidates"
+    candidate: Literal["shortest", "balanced", "safest", "corridor_1", "corridor_2"] | None = None    # chosen in "Compare route candidates"
+    departure_window_h: int = Field(voyage.DEFAULT_DEPARTURE_WINDOW_H, ge=0, le=voyage.MAX_DEPARTURE_WINDOW_H)  # agents only
 
 
 class ChatRequest(BaseModel):
@@ -196,7 +197,9 @@ def route_query(from_lat: float = Query(ge=-90, le=90), from_lon: float = Query(
                 waves_limit_m: float = Query(1.5, ge=0.1, le=10),
                 gust_limit_bft: int = Query(rule_checker.DEFAULT_GUST_LIMIT_BFT, ge=1, le=12),
                 air_draught_m: float = Query(rule_checker.DEFAULT_AIR_DRAUGHT_M, ge=0.5, le=80),
-                profile: str | None = Query(None, max_length=40)) -> dict:
+                profile: str | None = Query(None, max_length=40),
+                departure_window_h: int = Query(voyage.DEFAULT_DEPARTURE_WINDOW_H, ge=0,
+                                                le=voyage.MAX_DEPARTURE_WINDOW_H)) -> dict:
     """The route request of the Route tab (points + every setting), shared by the route,
     candidate and passage-plan endpoints."""
     if profile:
@@ -239,15 +242,31 @@ def route_candidates(q: dict = Depends(route_query)):
     return StreamingResponse(lines(), media_type="application/x-ndjson")
 
 
+@app.get("/api/agent_plan")
+def agent_plan(q: dict = Depends(route_query)):
+    """Multi-agent voyage planning (agents/orchestrator.py) for the Route tab's points and
+    settings: appraisal (LLM) -> planner (LLM) -> checker (code) -> explainer (LLM). Streamed as
+    one JSON object per line: progress events ("stage", "tool", "retry"), then "result" with the
+    whole trace (also saved to reports/agent_runs/)."""
+    from agents import orchestrator
+    points = dict(zip(("from_lat", "from_lon", "to_lat", "to_lon"), q["points"]))
+    settings = {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in q["settings"].items()}
+
+    def lines():
+        for event in orchestrator.events({**points, "settings": settings}):
+            yield json.dumps(event, ensure_ascii=False, default=str) + "\n"
+    return StreamingResponse(lines(), media_type="application/x-ndjson")
+
+
 @app.get("/api/passage_plan")
-def passage_plan(kind: Literal["shortest", "balanced", "safest"] = "balanced", q: dict = Depends(route_query)):
+def passage_plan(kind: Literal["shortest", "balanced", "safest", "corridor_1", "corridor_2"] = "balanced", q: dict = Depends(route_query)):
     """The passage plan of one candidate: waypoints with ETA, weather and minimum UKC per leg,
     nearest port of refuge per leg, rule-check summary."""
     return _routing_call(voyage.passage_plan, *q["points"], kind, q["settings"])
 
 
 @app.get("/api/passage_plan.gpx")
-def passage_plan_gpx(kind: Literal["shortest", "balanced", "safest"] = "balanced", q: dict = Depends(route_query)):
+def passage_plan_gpx(kind: Literal["shortest", "balanced", "safest", "corridor_1", "corridor_2"] = "balanced", q: dict = Depends(route_query)):
     """The passage plan as a GPX file (route with waypoints and ETAs). Not for navigation."""
     plan = _routing_call(voyage.passage_plan, *q["points"], kind, q["settings"])
     return Response(voyage.gpx(plan), media_type="application/gpx+xml",

@@ -580,4 +580,17 @@ bits3 = np.unpackbits(np.frombuffer(base64.b64decode(m3["bits"]), dtype=np.uint8
 bits6 = np.unpackbits(np.frombuffer(base64.b64decode(m6["bits"]), dtype=np.uint8))[:m6["rows"] * m6["cols"]]
 check(f"the layer grows with the draft ({bits3.sum()} -> {bits6.sum()} squares)", bits6.sum() > bits3.sum() > 0)
 
+print("\n=== Breakdown: no step below -0.2 km (same-trip comparison) ===")
+# Regression (browser, real mode): coaster Heiligenhafen -> Falster showed "-0.3 km" for the zones
+# step: the route that also keeps the zone rules straightened 0.32 km shorter than the depth-only one.
+coaster = dict(draft_m=5.5, margin_m=1.0, speed_kn=11, squat_m=0.91)
+e = routing.explain(54.38, 11.06, 54.68, 11.95, **coaster)
+km = [r["distance_km"] for r in e["detour"] if r["distance_km"] is not None]
+extras = [r["extra_km"] for r in e["detour"] if r["extra_km"] is not None]
+check(f"coaster Heiligenhafen -> Falster: steps {extras} never below -0.2 km", min(extras) >= -0.2)
+check("each step is at least as long as the one before (a later route keeps the earlier rules too)",
+      all(b >= a for a, b in zip(km, km[1:])), km)
+check("the step that took the shorter later route says so",
+      any("counts here" in (r.get("note") or "") for r in e["detour"]))
+
 print(f"\n{'all passed' if not failures else f'{failures} FAILED'}")

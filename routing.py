@@ -1182,6 +1182,10 @@ def length_inside(points, categories, turbine_km: float = TURBINE_RADIUS_M / 100
 # ---------------------------------------------------------------------------
 
 ROUGH_PENALTY = 5.0          # weather-aware route: each km through a rough square costs 5 km extra
+# Alternative corridors (voyage.corridors): steps within AVOID_BAND_KM of a route already found cost
+# extra, so the search looks for another way; "shared" = within SHARED_KM of the other route.
+AVOID_BAND_KM = 3.0
+SHARED_KM = 2.0
 
 
 def _best_line(candidates, rules: Rules, grid: Grid, terms: list, extra_ok=None):
@@ -1253,6 +1257,34 @@ def _with_rough_penalty(plan: "Plan", rough: np.ndarray, penalty: float):
     return g
 
 
+def avoid_band(plan: "Plan", paths: list[list[list[float]]], band_km: float | None = None) -> np.ndarray:
+    """Usable squares whose centre is within band_km (default AVOID_BAND_KM) of any of the routes."""
+    band_km = AVOID_BAND_KM if band_km is None else band_km
+    rows, cols = plan.usable.shape
+    r, c = np.nonzero(plan.usable)
+    x = plan.grid.x0 + (c + 0.5) * plan.grid.cell_km
+    y = plan.grid.y0 + (r + 0.5) * plan.grid.cell_km
+    lines = shapely.MultiLineString([[tools._to_km(lon, lat) for lat, lon in p] for p in paths if len(p) > 1])
+    near = shapely.dwithin(shapely.points(x, y), lines, band_km)
+    mask = np.zeros((rows, cols), dtype=bool)
+    mask[r[near], c[near]] = True
+    return mask
+
+
+def shared_fraction(path: list[list[float]], other: list[list[float]], within_km: float | None = None) -> float:
+    """Which share of `path`'s length lies within within_km (default SHARED_KM) of `other`."""
+    within_km = SHARED_KM if within_km is None else within_km
+    pts = [tools._to_km(lon, lat) for lat, lon in path]
+    x, y = _sample(pts)
+    if len(x) < 2:
+        return 1.0
+    near = shapely.dwithin(shapely.points(x, y), shapely.LineString([tools._to_km(lon, lat) for lat, lon in other]),
+                           within_km)
+    step = np.hypot(np.diff(x), np.diff(y))
+    total = step.sum()
+    return float((step * (near[1:] & near[:-1])).sum() / total) if total > 0 else 1.0
+
+
 def _rough_segment_check(grid: Grid, rough: np.ndarray):
     """Straightened lines of the weather-aware route may not cut through rough squares."""
     rows, cols = rough.shape
@@ -1276,8 +1308,11 @@ def route(from_lat: float, from_lon: float, to_lat: float, to_lon: float,
           passage_zone_buffer_m: float = PASSAGE_ZONE_BUFFER_M, penalty_factor: float = ZONE_PENALTY,
           alternative: bool = True, weather: str = "off", wind_limit_bft: int = None,
           waves_limit_m: float = None, rough_penalty: float = None, wind_farms: str = "block",
-          turbine_radius_m: float = TURBINE_RADIUS_M, squat_m: float = 0.0) -> dict:
+          turbine_radius_m: float = TURBINE_RADIUS_M, squat_m: float = 0.0,
+          avoid_paths: list | None = None, avoid_penalty: float = 0.0) -> dict:
     """The cheapest water route between two points. Raises RouteError with a clear message.
+    avoid_paths / avoid_penalty: steps near these routes cost avoid_penalty x their length extra
+    (alternative corridors; every rule still applies, it is a cost, not a block).
     terms=None: the phase 2 rules from the settings (depth, zones, buffers, narrow passages),
     or `rules`. terms=[...]: land only plus exactly these custom terms (terms=[] is phase 1).
     If the route uses a narrow passage, `alternative` adds the full-buffer route for comparison.
@@ -1311,8 +1346,11 @@ def route(from_lat: float, from_lon: float, to_lat: float, to_lon: float,
         # Equal-cost paths are broken differently from each end, and smoothing is greedy:
         # search from both ends and straighten both ways, then keep the shortest line.
         # So A -> B and B -> A always pick from the same candidates (same distance).
-        there, reached = shortest_cells(plan, start, goal)
-        back, _ = shortest_cells(plan, goal, start)
+        searched = plan
+        if avoid_paths and avoid_penalty > 0:
+            searched = replace(plan, graph=_with_rough_penalty(plan, avoid_band(plan, avoid_paths), avoid_penalty))
+        there, reached = shortest_cells(searched, start, goal)
+        back, _ = shortest_cells(searched, goal, start)
         candidates = [there, back[::-1]]
     points = _best_line(candidates, rules, grid, terms)
     weather_info = None
@@ -1537,7 +1575,7 @@ def explain(from_lat: float, from_lon: float, to_lat: float, to_lon: float,
             passage_zone_buffer_m: float = PASSAGE_ZONE_BUFFER_M, penalty_factor: float = ZONE_PENALTY,
             weather: str = "off", departure=None, wind_limit_bft: int = None, waves_limit_m: float = None,
             rough_penalty: float = None, wind_farms: str = "block", turbine_radius_m: float = TURBINE_RADIUS_M,
-            squat_m: float = 0.0) -> dict:
+            squat_m: float = 0.0, avoid_paths: list | None = None, avoid_penalty: float = 0.0) -> dict:
     """The route plus a detour breakdown, all computed in code: the same trip with the rules
     added one by one (land only -> + depth -> + zones -> + buffers). Steps within +-NOISE_KM
     are shown as "≈ 0 km (grid rounding)"; adding a rule can't really make a route shorter."""
@@ -1560,7 +1598,9 @@ def explain(from_lat: float, from_lon: float, to_lat: float, to_lon: float,
                   turbine_radius_m=turbine_radius_m)
     wx = dict(departure=departure, wind_limit_bft=wind_limit_bft, waves_limit_m=waves_limit_m,
               rough_penalty=rough_penalty)
-    final = route(from_lat, from_lon, to_lat, to_lon, speed_kn, cell_km, rules=full, weather=weather, **wx, **common)
+    final = route(from_lat, from_lon, to_lat, to_lon, speed_kn, cell_km, rules=full, weather=weather, **wx, **common,
+                  avoid_paths=avoid_paths, avoid_penalty=avoid_penalty)
+    corridor = bool(avoid_paths and avoid_penalty)
     # Every step starts and ends at the FINAL route's snapped points (usable under all rules,
     # since each step only adds rules), so the steps compare the same trip.
     (s_lat, s_lon), (e_lat, e_lon) = final["start"]["snapped"], final["end"]["snapped"]
@@ -1568,7 +1608,7 @@ def explain(from_lat: float, from_lon: float, to_lat: float, to_lon: float,
     for name, rules in stages:
         try:
             r = route(s_lat, s_lon, e_lat, e_lon, speed_kn, cell_km, rules=rules, alternative=False, **common)
-            if rules == full and weather != "aware":
+            if rules == full and weather != "aware" and not corridor:
                 r = final
         except RouteError as exc:
             rows.append({"step": name, "distance_km": None, "extra_km": None, "extra_text": None,
@@ -1620,6 +1660,34 @@ def explain(from_lat: float, from_lon: float, to_lat: float, to_lon: float,
                     row["passage_warning"] = r["passage_warning"]
         rows.append(row)
         previous = {"distance_km": r["distance_km"], "pts": pts, "rules": rules}
+
+    # Same trip: a route that keeps MORE rules also keeps the fewer rules of every earlier step,
+    # so an earlier step is never longer than a later one. Smoothing a grid path is greedy, and
+    # a more constrained path can straighten 0.3 km shorter (e.g. Heiligenhafen -> Falster with a
+    # coaster); then the shorter (later) route counts for the earlier steps too.
+    later_km = None
+    for row in reversed(rows):
+        if row["distance_km"] is None:
+            later_km = None
+            continue
+        if later_km is not None and later_km < row["distance_km"]:
+            row["note"] = (f"the route with the next rules is {row['distance_km'] - later_km:.2f} km shorter "
+                           "after straightening; it keeps these rules too, so it counts here")
+            row["distance_km"] = later_km
+        later_km = row["distance_km"]
+    for before, row in zip(rows, rows[1:]):
+        if before["distance_km"] is not None and row["distance_km"] is not None:
+            row["extra_km"] = round(row["distance_km"] - before["distance_km"], 2)
+            row["extra_text"] = _extra_text(row["extra_km"])
+            row["noise"] = abs(row["extra_km"]) < NOISE_KM
+
+    if corridor and previous is not None:
+        # An alternative corridor (voyage.corridors): its extra km against the shortest route with every rule.
+        extra = round(final["distance_km"] - previous["distance_km"], 2)
+        rows.append({"step": "+ alternative corridor (clearly different from the shortest route)",
+                     "distance_km": final["distance_km"], "extra_km": extra, "extra_text": _extra_text(extra),
+                     "noise": abs(extra) < NOISE_KM, "reason": "a corridor chosen in the candidates table, "
+                     "not the shortest way" + (f" (via {', '.join(final['via'])})" if final.get("via") else "")})
 
     if weather == "aware" and previous is not None:
         # 5th step: the weather-aware route vs. the shortest route with all other rules.

@@ -357,6 +357,29 @@ def built_in_code(check):
     return wrapped
 
 
+def repeated_facts(text: str) -> list[str]:
+    """Code-built route-weather answers state each fact once (legs above the limits, worst leg,
+    the data note)."""
+    found = []
+    if len(re.findall(r"\b\d+ of \d+ legs\b", text)) > 1:
+        found.append("legs above the limits")
+    if len(re.findall(r"\bworst\b", text, re.I)) > 1:
+        found.append("worst leg")
+    if text.lower().count("wind only") > 1:
+        found.append("dummy data note")
+    return found
+
+
+def no_history_first(r):
+    """Unknown aspect: 'No historical data for this path: ...' first, then the route weather."""
+    text = r["answer"]
+    if not text.startswith("No historical data for this path:"):
+        return False, f"doesn't start with the no-history sentence: {text[:70]!r}"
+    if chat.ROUTE_WEATHER_TOOL not in {t["name"] for t in r["tools_used"]} or f"{chat.AVAILABLE} (" not in text:
+        return False, "the available part (weather along the route, labelled) is missing"
+    return True, "no-history sentence first, then the forecast along the route (labelled)"
+
+
 def clarifies(r):
     """Unclear intent: the chat asks back, with the two meanings as chips, no tools."""
     ok = (r["answer"] == chat.CLARIFY_ANSWER and r.get("choices") == chat.CLARIFY_CHOICES
@@ -424,6 +447,9 @@ def route_weather_ok(*also, first=None, day=None):
         text = r["answer"]
         if chat.without_repeats(text) != text.strip():
             return False, "a sentence is repeated"
+        repeated = repeated_facts(text)
+        if repeated:
+            return False, f"a fact is stated twice: {repeated}"
         if "along your route" not in text.lower():
             return False, "no 'along your route'"
         if not re.search(r"\b\d{2}:\d{2} UTC\b", text):
@@ -560,6 +586,8 @@ def route_cases():
         ("regression", "is the path safe", [], route_weather_ok(first=r"(Not within|Within) your limits"), None, ROUTE),
         ("regression", "how safe is my route", [], route_weather_ok(first=r"(Not within|Within) your limits"),
          None, ROUTE),
+        # Unknown aspects: say what there is no data for first, then what is available.
+        ("regression", "how good or safe is this path historically", [], no_history_first, None, ROUTE),
         # Unclear intent -> ask back (two chips); each chip then gets its own answer.
         ("regression", "Is my route ok?", [], clarifies, None, ROUTE),
         ("regression", "Why is the route safe?", [], clarifies, None, ROUTE),
@@ -861,6 +889,16 @@ def test_code(cases) -> int:
     check("why + safety in two clauses: both answered, no asking back",
           (lambda k: k["why"] and k["route_weather"] and not k["clarify"])(
               chat.split_route_question("Why does the route go north, and is it safe along the way?")))
+    check("unknown aspects found (history, traffic, tides, currents, ice, fog); 'currently' is not currents",
+          [a[0] for a in chat.unknown_aspects("how safe is this path historically")] == ["historical data"]
+          and [a[0] for a in chat.unknown_aspects("traffic and tides tomorrow?")] == ["traffic data", "tide data"]
+          and chat.unknown_aspects("Is it currently windy?") == [] and chat.unknown_aspects("Any fog or ice?") != [])
+    check("the no-data sentence comes first, then the available answer (labelled)",
+          chat.with_unknown_note("Wind Beaufort 4.", [("historical data", "no records")], True)
+          == f"No historical data for this path: no records. {chat.AVAILABLE} (the forecast and rule check for your route): Wind Beaufort 4.")
+    check("code-built route-weather answers state each fact once", not any(repeated_facts(chat.route_weather_answer(
+        json.loads(chat.route_weather_tool(ROUTE)()), q)) for q in ("how safe is my route", "weather on my route?",
+                                                                    "worst on my route?", "storm along the way?")))
     check("repeated sentences removed, line breaks kept",
           chat.without_repeats("A. B.\n- R-1 x.\nA. C. Not for navigation. Not for navigation.")
           == "A. B.\n- R-1 x.\nC. Not for navigation.")

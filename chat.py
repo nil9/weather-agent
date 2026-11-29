@@ -626,23 +626,37 @@ def route_weather_answer(info: dict, question: str = "") -> str:
                 "along your route can't be given. Choose an earlier departure time.")
     if not legs:
         return "No legs: the route has no length."
-    first = route_direct_sentence(route_weather_intent(question), question, info)
+    intent = route_weather_intent(question)
+    first = route_direct_sentence(intent, question, info)
     dep, arr = info["departure_utc"], legs[-1]["time_utc"]
-    rough = sum(g["status"] == "red" for g in legs)
+    rough_legs = [g for g in legs if g["status"] == "red"]
     w = info["worst"]
-    parts = [first,
-             f"Along your route: departure {nice_date(dep[:10])} {_time(dep)} UTC at {info['speed_knots']:g} knots, "
-             f"arrival about {_time(arr)} UTC; {rough} of {len(legs)} legs above your limits (Beaufort "
-             f"{lim['wind_limit_bft']}, waves {lim['waves_limit_m']:g} m); worst: leg {w['leg']} at "
-             f"{_time(w['time_utc'])} UTC, {_wind(w)}{_waves(w)}."]
+    # Each fact once: the summary leaves out what the direct sentence already says.
+    strongest = max(legs, key=lambda g: (g["wind_bft"], g["wind_ms"]))
+    covered = {"storm": {"worst"} if strongest["leg"] == w["leg"] else set(),
+               "worst": {"worst"},
+               "safe": ({"rough", "limits"} | ({"worst"} if rough_legs[0]["leg"] == w["leg"] else set())
+                        if rough_legs else {"rough", "limits", "worst"}),
+               "summary": {"rough"}}[intent]
+    limits = f"Beaufort {lim['wind_limit_bft']}, waves {lim['waves_limit_m']:g} m"
+    summary = (f"Along your route: departure {nice_date(dep[:10])} {_time(dep)} UTC at {info['speed_knots']:g} knots, "
+               f"arrival about {_time(arr)} UTC")
+    if "rough" not in covered:
+        summary += f"; {len(rough_legs)} of {len(legs)} legs above your limits ({limits})"
+    elif "limits" not in covered:
+        summary += f"; your limits: {limits}"
+    if "worst" not in covered:
+        summary += f"; worst: leg {w['leg']} at {_time(w['time_utc'])} UTC, {_wind(w)}{_waves(w)}"
+    parts = [first, summary + "."]
     if beyond:
         parts.append(f"No forecast for the last {len(beyond)} legs (legs {beyond[0]['leg']}–{beyond[-1]['leg']}, "
                      f"from {_time(beyond[0]['time_utc'])} UTC): the forecast ends "
                      f"{nice_date(info['forecast_end_utc'][:10])} {_time(info['forecast_end_utc'])} UTC.")
-    if info.get("note"):
-        parts.append(f"Note: {info['note']}.")
+    note = info.get("note")
+    if note and not ("wind only" in note and "wind only" in info["source"]):     # the source says it already
+        parts.append(f"Note: {note}.")
     parts.append(f"Weather: {info['source']}.")
-    return " ".join(parts)
+    return without_repeats(" ".join(parts))
 
 
 def route_legs_table(info: dict) -> list[dict]:
@@ -683,7 +697,7 @@ def with_candidate(route: dict) -> dict:
     settings (voyage.CANDIDATES); "candidate" itself is not a route setting."""
     kind = route.get("candidate")
     out = {k: v for k, v in route.items() if k != "candidate"}
-    return voyage.candidate_settings(kind, out) if kind else out
+    return voyage.candidate_settings(kind, out, [out[k] for k in POINT_KEYS]) if kind else out
 
 
 def _split(route: dict) -> tuple[list, dict]:
@@ -987,6 +1001,40 @@ def without_repeats(text: str) -> str:
         gap = None
         out.append(sentence)
     return "".join(out)
+
+
+# Aspects the system has NO data for. A question about one of them gets that said first, in code
+# ("No historical data for this path: ..."), then what is available, labelled.
+UNKNOWN_ASPECTS = [
+    (re.compile(r"\b(histor\w*|in the past|past (years?|voyages?|data|incidents?|accidents?|conditions)|"
+                r"incidents?|accidents?|statistic\w*|track record)\b", re.I),
+     "historical data", "no records of past voyages, conditions or incidents"),
+    (re.compile(r"\b(traffic|ais|ferr(y|ies)|other (ships|vessels|boats)|vessel density)\b", re.I),
+     "traffic data", "no AIS or vessel-traffic data (rule R-AIS-01 is not modelled)"),
+    (re.compile(r"\b(tides?|tidal|high water|low water)\b", re.I),
+     "tide data", "no tide tables or water levels (rule R-CUR-01 is not modelled)"),
+    (re.compile(r"\bcurrents?\b", re.I),
+     "current data", "no currents, set or drift (rule R-CUR-01 is not modelled)"),
+    (re.compile(r"\b(ice|icing|frozen)\b", re.I), "ice data", "no ice data (rule R-ICE-01 is not modelled)"),
+    (re.compile(r"\b(fog\w*|visibility|mist\w*)\b", re.I),
+     "visibility data", "no fog or visibility forecast (rule R-VIS-01 is not modelled)"),
+]
+AVAILABLE = "What is available"
+
+
+def unknown_aspects(question: str) -> list[tuple[str, str]]:
+    return [(label, detail) for pattern, label, detail in UNKNOWN_ASPECTS if pattern.search(question)]
+
+
+def with_unknown_note(answer: str, aspects: list[tuple[str, str]], route_planned: bool) -> str:
+    """'No historical data for this path: no records of ... . What is available (...): <answer>'"""
+    labels = [label for label, _ in aspects]
+    where = "this path" if route_planned else "this area"
+    head = f"No {' or '.join(labels)} for {where}: " + "; ".join(detail for _, detail in aspects) + "."
+    if answer == OFF_TOPIC_ANSWER:
+        return f"{head} I can only answer about the forecast, the planned route and its rule check."
+    available = ("the forecast and rule check for your route" if route_planned else "the forecast")
+    return f"{head} {AVAILABLE} ({available}): {answer}"
 
 
 def note_other_topic(answer: str, topics: list[str], always: bool = False) -> str:
@@ -1346,7 +1394,13 @@ def answer_question(question: str, history: list[dict] | None = None,
     """
     deadline = time.monotonic() + CHAT_TIME_LIMIT_S
     try:
-        return _answer_question(question, history, point, deadline, route)
+        result = _answer_question(question, history, point, deadline, route)
+        aspects = unknown_aspects(question)
+        if aspects and result["answer"] != TIME_LIMIT_ANSWER:
+            # Said first, in code: what the system has no data for; then what is available.
+            result = {**result, "answer": with_unknown_note(result["answer"], aspects, route is not None),
+                      "on_topic": True, "unknown_aspects": [label for label, _ in aspects]}
+        return result
     except ChatTimeLimit:
         where = ({"id": "POINT", "name": "Selected point", "lat": point["lat"], "lon": point["lon"]}
                  if point else tools._load_forecast_json()["sea_point"])
@@ -1510,6 +1564,17 @@ def _answer_question(question: str, history: list[dict] | None, point: dict | No
     # the checks and the sentences code adds. Code and LLM never use different days.
     asked = resolve_days(question, data, history)
     other = other_topics(question, deadline)
+    # Topics we have no data for are said in code (with_unknown_note), not declined as "other";
+    # the LLM gets only the weather part, or "What is the weather forecast for <day>?".
+    other = [t for t in other if not unknown_aspects(t)]
+    words = [m.group(0) for pattern, _, _ in UNKNOWN_ASPECTS for m in pattern.finditer(question)]
+    if words:
+        rest = weather_only(question, words)
+        if rest == question or not (_is_weather_clause(rest) or SAFETY_WORDS.search(rest)):
+            days = " and ".join(nice_date(d) for d in asked) if asked else f"today ({nice_date(today_date(data))})"
+            rest = f"What is the weather forecast for {days}?"
+        question = rest
+        topic = question_topic(question, history)
     stripped = False
     if other:
         # Mixed question: the LLM gets ONLY the weather part; code adds the decline sentence.

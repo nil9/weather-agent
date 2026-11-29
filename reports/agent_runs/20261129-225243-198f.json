@@ -1,0 +1,198 @@
+{
+ "run_id": "20261129-225243-198f",
+ "started_utc": "2026-11-29T22:52:43Z",
+ "data_source": "real",
+ "request": {
+  "from_lat": 54.47802,
+  "from_lon": 10.10193,
+  "to_lat": 54.38536,
+  "to_lon": 10.98633,
+  "settings": {
+   "speed_kn": 11.0,
+   "draft_m": 5.5,
+   "margin_m": 1.0,
+   "zones": "block",
+   "land_buffer_m": 300.0,
+   "zone_buffer_m": 500.0,
+   "passage_land_buffer_m": 50.0,
+   "passage_zone_buffer_m": 100.0,
+   "penalty_factor": 10.0,
+   "wind_farms": "block",
+   "turbine_radius_m": 500.0,
+   "weather": "show",
+   "departure": "2026-11-29T22:51:00+00:00",
+   "wind_limit_bft": 8,
+   "waves_limit_m": 4.0,
+   "gust_limit_bft": 10,
+   "air_draught_m": 28.0,
+   "profile": "coaster",
+   "departure_window_h": 12
+  }
+ },
+ "models": {
+  "appraisal": "qwen2.5:7b",
+  "planner": "qwen2.5:7b",
+  "explainer": "qwen2.5:7b"
+ },
+ "limits": {
+  "run_seconds": 180,
+  "max_candidates": 5
+ },
+ "steps": [
+  {
+   "agent": "appraisal",
+   "kind": "llm",
+   "model": "qwen2.5:7b",
+   "input": {
+    "from": [
+     54.47802,
+     10.10193
+    ],
+    "to": [
+     54.38536,
+     10.98633
+    ],
+    "profile": "coaster",
+    "departure_utc": "2026-11-29T22:51Z"
+   },
+   "tool_calls": [
+    {
+     "name": "get_vessel_profile",
+     "args": {
+      "profile": "coaster"
+     },
+     "seconds": 0.82,
+     "result": "{\"profile\": \"Coaster (small cargo ship)\", \"draft_m\": 5.5, \"margin_m\": 1.0, \"squat_m\": 0.91, \"required_depth_m\": 7.41, \"air_draught_m\": 28.0, \"speed_kn\": 11.0, \"wind_limit_bft\": 8, \"waves_limit_m\": 4.0, \"gust_limit_bft\": 10, \"rule_status\": {\"R-AIR-01\": \"pass\", \"R-UKC-02\": \"pass\"}}"
+    },
+    {
+     "name": "get_route_area",
+     "args": {
+      "to": [
+       54.38536,
+       10.98633
+      ],
+      "profile": "coaster",
+      "departure_utc": "2026-11-29T22:51Z",
+      "from": [
+       54.47802,
+       10.10193
+      ]
+     },
+     "seconds": 0.0,
+     "result": "{\"start\": \"54.48\\u00b0 N, 10.10\\u00b0 E\", \"destination\": \"Heiligenhafen\", \"straight_line_km\": 59.28, \"shortest_water_route_km\": 66.1, \"eta_text\": \"3 h 15 min\", \"via\": [], \"narrow_passages_used\": [], \"detour_side\": \"north\", \"rule_status\": {\"R-COLREG-09\": \"pass\", \"R-AREA-01\": \"pass\", \"R-CONT-01\": \"pass\"}}"
+    },
+    {
+     "name": "get_weather_along_route",
+     "args": {
+      "to": [
+       54.38536,
+       10.98633
+      ],
+      "profile": "coaster",
+      "departure_utc": "2026-11-29T22:51Z",
+      "from": [
+       54.47802,
+       10.10193
+      ]
+     },
+     "seconds": 0.0,
+     "result": "{\"departure_utc\": \"2026-11-29T22:51Z\", \"forecast_start_utc\": \"2026-11-29T00:00Z\", \"forecast_end_utc\": \"2026-12-02T23:00Z\", \"legs\": 23, \"worst\": {\"leg\": 14, \"time_utc\": \"2026-11-30T00:45Z\", \"wind_bft\": 4, \"gust_bft\": 4, \"waves_m\": 0.34, \"status\": \"green\"}, \"rough_legs\": 0, \"no_forecast_legs\": 0, \"limits\": {\"wind_limit_bft\": 8, \"waves_limit_m\": 4.0, \"caution_from_bft\": 5, \"caution_waves_m\": 1.0}, \"source\": \"Open-Meteo.com Forecast + Marine (CC BY 4.0)\", \"note\": null, \"forecast_covers_whole_trip\": true, \"wind_above_limit_somewhere\": false, \"rule_status\": {\"R-WX-01\": \"pass\", \"R-WX-02\": \"pass\", \"R-WX-03\": \"pass\", \"R-WX-04\": \"pass\"}}"
+    },
+    {
+     "name": "get_zones_near_route",
+     "args": {
+      "from": [
+       54.47802,
+       10.10193
+      ],
+      "to": [
+       54.38536,
+       10.98633
+      ],
+      "profile": "coaster",
+      "departure_utc": "2026-11-29T22:51Z"
+     },
+     "seconds": 0.0,
+     "result": "{\"zones_avoided\": [\"Schie\\u00dfgebiet Putlos\", \"Schie\\u00dfgebiet Todendorf\", \"explosives\"], \"zones_crossed\": [], \"wind_farms_avoided\": [], \"wind_farms_crossed\": [], \"exercise_areas_crossed\": [\"MCM 3\"], \"nearest_zone\": \"Schie\\u00dfgebiet Todendorf\", \"nearest_zone_km\": 0.63, \"rule_status\": {\"R-ZONE-01\": \"pass\", \"R-ZONE-02\": \"pass\", \"R-ZONE-03\": \"warn\", \"R-WIND-01\": \"pass\", \"R-BUF-01\": \"pass\", \"R-BUF-02\": \"pass\"}}"
+    },
+    {
+     "name": "get_depth_situation",
+     "args": {
+      "from": [
+       54.47802,
+       10.10193
+      ],
+      "to": [
+       54.38536,
+       10.98633
+      ],
+      "profile": "coaster",
+      "departure_utc": "2026-11-29T22:51Z"
+     },
+     "seconds": 0.0,
+     "result": "{\"min_depth_m\": 7.5, \"required_depth_m\": 7.41, \"ukc_m\": 2.0, \"spare_over_required_m\": 0.1, \"min_depth_at\": [54.43537, 10.91804], \"depth_rule_extra_km\": 0.06, \"enough_depth_everywhere\": true, \"rule_status\": {\"R-UKC-01\": \"pass\", \"R-UKC-02\": \"pass\", \"R-UKC-03\": \"warn\"}}"
+    }
+   ],
+   "llm_calls": 3,
+   "retries": 1,
+   "problems": [
+    [
+     "worst_wind_bft: you wrote None, the tool says 4",
+     "numbers not in your input or tool results: 0.09 (use only numbers from them)"
+    ],
+    [
+     "numbers not in your input or tool results: 0.09 (use only numbers from them)"
+    ]
+   ],
+   "output": null,
+   "status": "failed",
+   "rejected": [
+    "{\n    \"draft_m\": 5.5,\n    \"required_depth_m\": 7.41,\n    \"min_depth_m\": 7.5,\n    \"worst_wind_bft\": null,\n    \"wind_limit_bft\": 8,\n    \"forecast_end_utc\": \"2026-12-02T23:00Z\",\n    \"zones_avoided\": [\"Schießgebiet Putlos\", \"Schießgebiet Todendorf\", \"explosives\"],\n    \"concerns\": [\n        {\"topic\": \"depth\", \"text\": \"Minimum depth is 0.09m above required depth.\"},\n        {\"topic\": \"zones\", \"text\": \"Avoided zones include Schießgebiet Putlos and Schießgebiet Todendorf.\"},\n        {\"topic\": \"forecast\", \"text\": \"Weather forecast covers the entire trip, but no specific wind or wave warnings are provided.\"}\n    ],\n    \"summary\": \"The vessel has sufficient depth but the minimum depth is slightly above the required depth. The route avoids critical zones and the weather forecast is comprehensive.\"\n}",
+    "{\n    \"draft_m\": 5.5,\n    \"required_depth_m\": 7.41,\n    \"min_depth_m\": 7.5,\n    \"worst_wind_bft\": 4,\n    \"wind_limit_bft\": 8,\n    \"forecast_end_utc\": \"2026-12-02T23:00Z\",\n    \"zones_avoided\": [\"Schießgebiet Putlos\", \"Schießgebiet Todendorf\", \"explosives\"],\n    \"concerns\": [\n        {\"topic\": \"depth\", \"text\": \"Minimum depth is 0.09m above required depth.\"},\n        {\"topic\": \"zones\", \"text\": \"Avoided zones include Schießgebiet Putlos and Schießgebiet Todendorf.\"},\n        {\"topic\": \"forecast\", \"text\": \"Weather forecast covers the entire trip, but no specific wind or wave warnings are provided.\"}\n    ],\n    \"summary\": \"The vessel has sufficient depth but the minimum depth is slightly above the required depth. The route avoids critical zones and the weather forecast is comprehensive.\"\n}"
+   ],
+   "error": "invalid hand-over after one retry",
+   "seconds": 26.32
+  }
+ ],
+ "status": "failed",
+ "stage": "appraisal",
+ "error": "Stopped at the appraisal stage: invalid hand-over after one retry.",
+ "problems": [
+  "numbers not in your input or tool results: 0.09 (use only numbers from them)"
+ ],
+ "result": null,
+ "seconds": 26.5,
+ "llm_calls": 3,
+ "tool_calls": 5,
+ "comparison": {
+  "same": null,
+  "verdict": "No comparison: Stopped at the appraisal stage: invalid hand-over after one retry.",
+  "single_step": {
+   "recommended": true,
+   "kind": "shortest",
+   "label": "Shortest",
+   "kinds": [
+    "shortest",
+    "balanced",
+    "safest",
+    "corridor_1"
+   ],
+   "distance_km": 66.1,
+   "eta_text": "3 h 15 min",
+   "fails": [],
+   "warnings": [
+    "R-UKC-03",
+    "R-ZONE-03"
+   ],
+   "worst_wind_bft": 4,
+   "candidates": 2,
+   "seconds": 0.9,
+   "llm_calls": 0
+  },
+  "multi_agent": {
+   "seconds": 26.5,
+   "llm_calls": 3,
+   "status": "failed"
+  }
+ }
+}

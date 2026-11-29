@@ -225,6 +225,14 @@
   /* Route not possible: a red box at the top of the Route tab, headline first */
   .route-error { border: 1px solid var(--bad); background: rgba(255, 93, 93, .12); border-radius: 8px;
     padding: 10px 12px; margin-bottom: 10px; scroll-margin-top: 12px; }
+  .agent-steps { list-style: none; padding: 0; margin: 6px 0; }
+  .agent-steps li { border-left: 3px solid var(--muted); padding: 2px 0 6px 10px; margin-left: 4px; }
+  .agent-steps li.ok { border-color: #3ddc97; } .agent-steps li.failed { border-color: var(--bad); }
+  .agent-steps li.running { border-color: var(--yellow); }
+  .agent-steps summary { cursor: pointer; font-size: 13px; }
+  .agent-steps .tools-live { font-size: 12px; color: var(--muted); }
+  .agent-steps pre { font-size: 11px; max-height: 220px; overflow: auto; white-space: pre-wrap;
+    overflow-wrap: anywhere; background: rgba(255,255,255,.04); padding: 6px; border-radius: 6px; margin: 4px 0; }
   .route-error .headline { color: var(--bad); font-weight: 700; font-size: 15px; }
   .route-error .details { font-size: 12px; margin-top: 4px; overflow-wrap: anywhere; }
   .route-error .tip { color: var(--muted); font-size: 12px; margin-top: 6px; }
@@ -279,6 +287,9 @@
         <label for="route-departure">Departure</label>
         <input id="route-departure" type="datetime-local" style="width: 190px">
         <span class="meta" id="route-clock"></span>
+        <label for="route-departure-window" title="Plan with agents: how much later the agents may depart (a later departure is only shown as a suggestion)">flexible departure (h)</label>
+        <input id="route-departure-window" type="number" min="0" max="48" step="1" value="12" style="width: 56px"
+               title="Plan with agents: later departures up to this many hours are checked and shown as a suggestion, never instead of the requested departure">
       </form>
       <form class="route-form" id="route-weather-form">
         <label for="route-variant">Route</label>
@@ -338,6 +349,7 @@
       <div class="route-result" id="route-legs" aria-live="polite"></div>
       <div class="route-result" id="route-rules" aria-live="polite"></div>
       <div class="route-result" id="route-candidates" aria-live="polite"></div>
+      <div class="route-result" id="route-agents" aria-live="polite"></div>
       <div class="route-result" id="route-why" aria-live="polite"></div>
       <div class="note">Shortest water route on a 0.25 km grid: land (Natural Earth), water depth for the
         draft plus margin (blue hatched = too shallow; depth: EMODnet Bathymetry, CC BY 4.0), restricted
@@ -1012,6 +1024,7 @@ const ROUTE_INPUTS = [
   ["route-waves-limit", "waves_limit_m", 0.1, 10, "Wave limit (m)"],
   ["route-gust-limit", "gust_limit_bft", 1, 12, "Gust limit (Bft)"],
   ["route-air-draught", "air_draught_m", 0.5, 80, "Air draught (m)"],
+  ["route-departure-window", "departure_window_h", 0, 48, "Flexible departure window (h)"],
 ];
 
 // Departure: local time in the form, sent as UTC. Default: "now" from the server's clock
@@ -1113,7 +1126,7 @@ const km = v => v === null || v === undefined ? "–" : `${Math.round(v * 1000)}
 function showRouteResult() {
   const box = document.getElementById("route-result");
   box.replaceChildren();
-  if (!lastRoute) { showLegs(); showRules(); showCandidatesButton(); showWhy(); return; }
+  if (!lastRoute) { showLegs(); showRules(); showCandidatesButton(); showAgentsButton(); showWhy(); return; }
   const r = lastRoute, speed = routeSpeed();
   if (routeRequest) routeRequest.speed_kn = speed;
   box.append(el("div", "big", `${r.distance_km} km · ${r.distance_nm} nm`));
@@ -1153,6 +1166,7 @@ function showRouteResult() {
   showLegs();
   showRules();
   showCandidatesButton();
+  showAgentsButton();
   showWhy();
 }
 
@@ -1162,7 +1176,8 @@ function showRouteResult() {
 // /api/passage_plan(.gpx). Candidate lines on the map: thin, the chosen one bold.
 const candidateLayer = L.layerGroup().addTo(map);
 let candidateRun = 0, chosenKind = null, lastCandidates = null;
-const CANDIDATE_COLOR = { shortest: "#8aa4b8", balanced: "#c38bff", safest: "#3ddc97" };
+const CANDIDATE_COLOR = { shortest: "#8aa4b8", balanced: "#c38bff", safest: "#3ddc97",
+                          corridor_1: "#ff9f43", corridor_2: "#4dabf7" };
 
 function showCandidatesButton() {
   const box = document.getElementById("route-candidates");
@@ -1201,6 +1216,8 @@ async function loadCandidates() {
         if (event.type === "candidate") {
           progress.textContent = `Candidate ${event.index}/${event.of} (${event.label}) done after ${event.seconds} s` +
             (event.duplicate_of ? ` — same route as ${event.duplicate_label}` : event.error ? ` — not possible` : "");
+        } else if (event.type === "progress") {
+          progress.textContent = `${event.text} (${event.seconds} s)`;
         } else result = event;
       }
     }
@@ -1223,12 +1240,18 @@ function showCandidates() {
     : `No candidate passes every rule; least bad: ${result.candidates.find(c => c.kind === result.least_bad).label} (not recommended).`));
   // Always all three columns (shortest, balanced, safest): a duplicate says which route it
   // equals, a candidate that couldn't be calculated says why.
-  const columns = result.rows || result.candidates;
+  // Then the alternative corridors (clearly different ways; shown for comparison, not ranked).
+  const corridors = result.corridors || [];          // also in result.candidates (ranked like the others)
+  const columns = (result.rows || result.candidates).concat(corridors);
   const table = el("table", "legs");
   const head = el("tr");
   head.append(el("th", null, ""));
-  columns.forEach(c => head.append(el("th", null,
-    (c.kind === result.recommended ? "★ " : "") + c.label.split(" (")[0])));
+  columns.forEach(c => {
+    const th = el("th", null, (c.kind === result.recommended ? "★ " : "") +
+                  (c.kind.startsWith("corridor") ? c.label : c.label.split(" (")[0]));
+    th.style.borderBottom = `3px solid ${CANDIDATE_COLOR[c.kind] || "#fff"}`;      // the map colour
+    head.append(th);
+  });
   table.append(head);
   const rows = [
     ["Distance", c => `${c.distance_km} km / ${c.distance_nm} nm`],
@@ -1238,6 +1261,7 @@ function showCandidates() {
     ["Min UKC", c => `${c.min_ukc_m} m`],
     ["Failed rules", c => c.fails.length ? c.fails.join(", ") : "none"],
     ["Warnings", c => `${c.warnings.length}` + (c.warnings.length ? ` (${c.warnings.join(", ")})` : "")],
+    ["Shares with Shortest", c => c.shares_with_shortest_pct === undefined ? "–" : `${c.shares_with_shortest_pct} %`],
     ["", c => c],
   ];
   rows.forEach(([label, value], i) => {
@@ -1261,6 +1285,19 @@ function showCandidates() {
     table.append(tr);
   });
   box.append(table);
+  // Legend: the colour of each candidate's line on the map.
+  const legend = el("div", "meta");
+  legend.append("Map: ");
+  result.candidates.forEach(c => {
+    const sw = el("span", null, "■ ");
+    sw.style.color = CANDIDATE_COLOR[c.kind] || "#fff";
+    legend.append(sw, `${c.kind.startsWith("corridor") ? c.label : c.label.split(" (")[0]}   `);
+  });
+  box.append(legend);
+  box.append(el("div", "meta", corridors.length
+    ? "Corridors: clearly different ways (they share less than half of their length with the shortest route) " +
+      "that pass every hard rule; ranked like the other candidates." + (result.corridor_note ? ` (${result.corridor_note})` : "")
+    : `Alternative corridors: ${result.corridor_note || "no clearly different corridor found"}.`));
   result.reasons.forEach(text => box.append(el("div", "meta", text)));
   if (routeRequest === lastCandidates.request) {
     routeRequest.candidate = chosenKind;            // the chat explains the chosen candidate
@@ -1271,6 +1308,168 @@ function showCandidates() {
     weight: c.kind === chosenKind ? 4 : 2, opacity: c.kind === chosenKind ? 0.95 : 0.6,
     dashArray: c.kind === chosenKind ? null : "3 5" }).bindTooltip(c.label).addTo(candidateLayer));
   loadPlan();
+}
+
+// ---------------------------------------------------------------- plan with agents
+// /api/agent_plan streams the multi-agent run (agents/orchestrator.py): one event per stage
+// start / end, tool call and retry, then "result" with the whole trace. The timeline shows each
+// agent's step; open a step to see what it received, which tools it called and what it returned.
+const agentLayer = L.layerGroup().addTo(map);
+let agentRun = 0;
+const AGENT_TITLE = { appraisal: "1 · Appraisal agent (LLM)", planner: "2 · Planner agent (LLM)",
+                      checker: "3 · Checker (code, no LLM)", explainer: "4 · Explainer agent (LLM)" };
+const STEP_ICON = { ok: "✓", failed: "✗", running: "…" };
+
+function showAgentsButton() {
+  const box = document.getElementById("route-agents");
+  box.replaceChildren();
+  agentLayer.clearLayers();
+  if (!lastRoute || !routeRequest) return;
+  const button = el("button", "point-btn", "Plan with agents");
+  button.type = "button";
+  button.addEventListener("click", planWithAgents);
+  box.append(el("h3", null, "Plan with agents"), button,
+             el("div", "meta", "Appraisal → planner → checker → explainer: the LLM agents plan and explain, " +
+                               "code checks every hand-over and decides the ranking. Up to 3 minutes."));
+}
+
+function json(value) { return JSON.stringify(value, null, 1); }
+
+function stepItem(step) {
+  const li = el("li", step.status || "running");
+  const details = el("details");
+  const head = `${STEP_ICON[step.status] || "…"} ${AGENT_TITLE[step.agent] || step.agent}` +
+    (step.model ? ` · ${step.model}` : "") + (step.seconds !== undefined ? ` · ${step.seconds} s` : "") +
+    ` · ${step.llm_calls || 0} LLM call${step.llm_calls === 1 ? "" : "s"} · ${(step.tool_calls || []).length} tool call(s)` +
+    (step.retries ? ` · ${step.retries} retry` : "") + (step.repaired ? " · claim sentence dropped" : "") +
+    ((step.added_by_code || []).length ? ` · code added ${step.added_by_code.join(", ")} (the single-step set)` : "");
+  details.append(el("summary", null, head));
+  details.append(el("div", "meta", "Received:"), el("pre", null, json(step.input)));
+  if ((step.tool_calls || []).length) {
+    details.append(el("div", "meta", "Tool calls:"));
+    step.tool_calls.forEach(c => details.append(el("pre", null, `${c.name}(${json(c.args)}) · ${c.seconds} s\n→ ${c.result}`)));
+  }
+  (step.problems || []).forEach((p, i) => {
+    details.append(el("div", "warn", `Hand-over check ${i + 1} failed: ${p.join("; ")}`));
+    if (step.rejected && step.rejected[i]) details.append(el("pre", null, step.rejected[i]));
+  });
+  if (step.error) details.append(el("div", "warn", "Error: " + step.error));
+  details.append(el("div", "meta", "Returned:"), el("pre", null, step.output ? json(step.output) : "(nothing)"));
+  li.append(details);
+  return li;
+}
+
+async function planWithAgents() {
+  const run = ++agentRun;
+  const box = document.getElementById("route-agents");
+  const list = el("ol", "agent-steps"), progress = el("div", "meta", "Starting…");
+  box.replaceChildren(el("h3", null, "Plan with agents"), progress, list);
+  agentLayer.clearLayers();
+  const live = {};                        // agent -> its <li> while running
+  const started = Date.now();
+  let stageText = "Starting…";
+  const tick = () => { if (run === agentRun) progress.textContent = `${stageText} (${Math.round((Date.now() - started) / 1000)} s)`; };
+  const timer = setInterval(tick, 1000);
+  try {
+    const r = await fetch("/api/agent_plan?" + new URLSearchParams(routeRequest));
+    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+    const reader = r.body.getReader(), decoder = new TextDecoder();
+    let buffer = "", result = null;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let nl;
+      while ((nl = buffer.indexOf("\n")) >= 0) {
+        const event = JSON.parse(buffer.slice(0, nl));
+        buffer = buffer.slice(nl + 1);
+        if (run !== agentRun) return;
+        if (event.type === "stage" && event.status === "start") {
+          stageText = `Step ${event.index}/${event.of}: ${AGENT_TITLE[event.agent]} is working…`;
+          tick();
+          live[event.agent] = el("li", "running");
+          live[event.agent].append(el("div", null, `… ${AGENT_TITLE[event.agent]}`), el("div", "tools-live"));
+          list.append(live[event.agent]);
+        } else if (event.type === "tool" || event.type === "retry") {
+          const t = live[event.agent] && live[event.agent].querySelector(".tools-live");
+          if (t) t.textContent += (t.textContent ? " · " : "") + (event.type === "tool" ? event.name : "retry (invalid hand-over)");
+        } else if (event.type === "stage") {
+          if (live[event.agent]) live[event.agent].className = event.status;
+        } else if (event.type === "comparison") {
+          stageText = "Comparing with the single-step recommendation…";
+          tick();
+        } else if (event.type === "result") result = event;
+      }
+    }
+    if (!result) throw new Error("no result");
+    showAgentResult(result.trace);
+  } catch (err) {
+    if (run === agentRun) progress.textContent = "Agent planning not available: " + err.message;
+  } finally {
+    clearInterval(timer);
+  }
+}
+
+function showAgentResult(trace) {
+  const box = document.getElementById("route-agents");
+  const list = el("ol", "agent-steps");
+  trace.steps.forEach(s => list.append(stepItem(s)));
+  const head = el("div", "meta", `Run ${trace.run_id}: ${trace.seconds} s, ${trace.llm_calls} LLM calls, ` +
+                                  `${trace.tool_calls} tool calls · trace saved: ${trace.trace_file || "–"}`);
+  box.replaceChildren(el("h3", null, "Plan with agents"));
+  if (trace.status !== "ok") {
+    const err = el("div", "route-error");
+    err.setAttribute("role", "alert");
+    err.append(el("div", "headline", trace.error), el("div", "details",
+      (trace.problems || []).join("; ") || "Open the failed step below to see what it received and returned."));
+    box.append(err);
+  } else {
+    const res = trace.result, c = res.recommended;
+    box.append(el("div", res.recommended_id ? null : "warn",
+      (res.recommended_id ? `Recommended: ${c.label}` : `No candidate passes every rule; least bad: ${c.label} (not recommended)`) +
+      ` — ${c.distance_km} km, ETA ${c.eta_text}, departs ${c.departure_utc.replace("T", " ")}.`));
+    if (res.suggestion) {
+      const sg = res.suggestion;
+      box.append(el("div", "meta", `Suggestion (not instead of the requested departure): depart ` +
+        `${sg.departure_utc.replace("T", " ")}, ${sg.departure_offset_h} h later — ${sg.label}: ${sg.reason}.`));
+    }
+    box.append(el("div", null, res.answer));
+    L.polyline(res.path, { color: "#ffd166", weight: 4, opacity: 0.9, dashArray: "8 6" })
+      .bindTooltip(`Agents: ${c.label}`).addTo(agentLayer);
+  }
+  box.append(head, list);
+  if (trace.comparison) box.append(comparisonTable(trace.comparison));
+}
+
+// Phase 3: the agents' result next to the single-step recommendation for the same points.
+function comparisonTable(cmp) {
+  const wrap = el("div");
+  wrap.append(el("h3", null, "Agents vs. single step"),
+              el("div", cmp.same === "same" ? "meta" : "warn", cmp.verdict));
+  if (!cmp.single_step || !cmp.multi_agent) return wrap;
+  const s = cmp.single_step, m = cmp.multi_agent;
+  const dash = v => (v === null || v === undefined) ? "–" : v;
+  const rules = c => c.fails ? `${c.fails.length} failed${c.fails.length ? " (" + c.fails.join(", ") + ")" : ""}, ` +
+                              `${c.warnings.length} warnings` : "–";
+  const rows = [
+    ["Recommendation (requested departure)", m.label ? `${m.label}${m.recommended ? "" : " (least bad)"}` : m.status,
+                       s.label ? `${s.label}${s.recommended ? "" : " (least bad)"}` : s.error],
+    ["Suggestion (later departure)", m.suggestion ? `${m.suggestion.label}: ${m.suggestion.reason}` : "–", "– (not checked)"],
+    ["Distance / ETA", m.label ? `${m.distance_km} km · ${m.eta_text}` : "–", s.label ? `${s.distance_km} km · ${s.eta_text}` : "–"],
+    ["Rules", rules(m), rules(s)],
+    ["Worst wind", dash(m.worst_wind_bft), dash(s.worst_wind_bft)],
+    ["Candidates at the requested departure", m.kinds ? m.kinds.join(", ") : "–", s.kinds ? s.kinds.join(", ") : "–"],
+    ["Later departures explored", dash(m.later_departures), "0 (not explored)"],
+    ["Time", `${m.seconds} s`, `${s.seconds} s`],
+    ["LLM calls", m.llm_calls, `${s.llm_calls} (code only)`],
+  ];
+  const table = el("table", "legs");
+  const h = el("tr");
+  ["", "Agents", "Single step"].forEach(t => h.append(el("th", null, t)));
+  table.append(h);
+  rows.forEach(r => { const tr = el("tr"); r.forEach(v => tr.append(el("td", null, String(v)))); table.append(tr); });
+  wrap.append(table);
+  return wrap;
 }
 
 async function loadPlan() {

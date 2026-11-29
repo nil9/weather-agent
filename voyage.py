@@ -4,7 +4,8 @@ For two points, up to 3 candidate routes are computed and checked against the ru
 (rule_checker.py). Code scores them and recommends one; the LLM only explains the result.
 For analysis and learning only. Not for navigation.
 
-Candidates (all with the user's settings, see CANDIDATES):
+Candidates (all with the user's settings, see CANDIDATES; plus up to 2 alternative corridors,
+corridors(), ranked like the others):
   shortest   the shortest route that keeps the rules (weather shown, not avoided)
   balanced   weather-aware: rough legs cost extra
   safest     weather-aware, full buffers everywhere (no narrow-passage exception), and firing
@@ -12,6 +13,8 @@ Candidates (all with the user's settings, see CANDIDATES):
 Score (lower is better): any failed rule -> not recommended; then fewer warnings, then lower
 worst wind, then lower waves, then shorter.
 """
+import functools
+import json
 import math
 import time
 from datetime import datetime, timezone
@@ -32,6 +35,9 @@ CANDIDATES = [
 ]
 SAME_KM = 0.1                       # candidates this close in length, via the same places, are duplicates
 RULE_KEYS = ("air_draught_m", "gust_limit_bft", "profile")     # settings only the rule checker uses
+PLANNING_KEYS = ("departure_window_h",)                        # settings only the agents use (agents/)
+DEFAULT_DEPARTURE_WINDOW_H = 12                                # flexible departure window: later departures, hours
+MAX_DEPARTURE_WINDOW_H = 48
 
 
 def route_with_weather(from_lat, from_lon, to_lat, to_lon, **settings) -> tuple[dict, str | None]:
@@ -66,8 +72,8 @@ def squat_m(profile: str | None, speed_kn: float) -> float:
 
 def router_settings(settings: dict) -> dict:
     """The Route tab's settings as routing.route() takes them: without the rule-only settings
-    (air draught, gust limit, profile), plus the profile's squat allowance (squat_m)."""
-    out = {k: v for k, v in settings.items() if k not in RULE_KEYS}
+    (air draught, gust limit, profile) and the agents' departure window, plus the profile's squat allowance (squat_m)."""
+    out = {k: v for k, v in settings.items() if k not in RULE_KEYS + PLANNING_KEYS}
     squat = squat_m(settings.get("profile"), float(settings.get("speed_kn") or routing.DEFAULT_SPEED_KN))
     if squat:
         out["squat_m"] = squat
@@ -159,7 +165,9 @@ def compare(best: dict, other: dict) -> str:
 def candidates(from_lat, from_lon, to_lat, to_lon, settings: dict):
     """Yield progress events: {"type": "candidate", ...} per candidate (a duplicate says which
     one it equals, a failed one says why), then {"type": "result", "candidates": [...the
-    different ones...], "rows": [...all three, in CANDIDATES order...], ...}."""
+    different ones, ranked...], "rows": [...all three, in CANDIDATES order...], "corridors":
+    [...the alternative corridor columns...], ...}. The corridors are ranked like the others
+    (a corridor that is the same route as a standard candidate is shown as a duplicate)."""
     found, rows, started = [], [], time.time()
     for i, (kind, label, overrides) in enumerate(CANDIDATES, 1):
         head = {"type": "candidate", "kind": kind, "label": label, "index": i, "of": len(CANDIDATES)}
@@ -182,16 +190,130 @@ def candidates(from_lat, from_lon, to_lat, to_lon, settings: dict):
     if not found:
         yield {"type": "result", "candidates": [], "rows": rows, "error": "No candidate route between these points."}
         return
+    yield {"type": "progress", "text": "Looking for clearly different corridors…", "seconds": round(time.time() - started, 1)}
+    corridor_cols, corridor_note = corridor_candidates(from_lat, from_lon, to_lat, to_lon, settings)
+    for col in corridor_cols:
+        dup = _duplicate(col, found)
+        if dup:
+            dup_label = next(o["label"] for o in found if o["kind"] == dup)
+            col.update({"duplicate_of": dup, "duplicate_label": dup_label.split(" (")[0]})
+        else:
+            found.append(col)                     # ranked like the others (code only)
     yield {"type": "result", "candidates": found, "rows": rows, **recommend(found),
+           "corridors": [{k: v for k, v in c.items() if k != "rule_check"} for c in corridor_cols],
+           "corridor_note": corridor_note,
            "seconds": round(time.time() - started, 1),
            "note": "Candidates checked against rules/passage_rules.yaml in code. " + routing.NOT_FOR_NAVIGATION}
 
 
-def candidate_settings(kind: str, settings: dict) -> dict:
+def corridor_candidates(from_lat, from_lon, to_lat, to_lon, settings: dict) -> tuple[list[dict], str | None]:
+    """The alternative corridors as candidates (checked like the others, then ranked with them in
+    candidates()). A corridor that fails a hard rule is dropped."""
+    try:
+        found = corridors(from_lat, from_lon, to_lat, to_lon, settings)
+    except routing.RouteError as exc:
+        return [], f"{NO_CORRIDOR} ({exc.short or exc})"
+    cols, dropped = [], []
+    for c in found["corridors"]:
+        try:
+            r = checked_route(from_lat, from_lon, to_lat, to_lon, {**settings, **c["overrides"]})
+        except routing.RouteError as exc:
+            dropped.append(f"{c['label']}: {exc.short or exc}")
+            continue
+        hard = _hard_fails(r["rule_check"])
+        if hard:
+            dropped.append(f"{c['label']} fails hard rule {', '.join(hard)}")
+            continue
+        col = summarize(c["kind"], c["label"], r)
+        col["shares_with_shortest_pct"] = c["shares_with_shortest_pct"]
+        col["rule_check"] = r["rule_check"]
+        cols.append(col)
+    note = None if cols else (found["note"] or NO_CORRIDOR)
+    if dropped:
+        note = ((note + "; ") if note else "") + "dropped: " + "; ".join(dropped)
+    return cols, note
+
+
+def candidate_settings(kind: str, settings: dict, points: list | None = None) -> dict:
+    """The settings of a candidate: one of CANDIDATES, or an alternative corridor ("corridor_1",
+    "corridor_2": needs the points, its avoid band comes from corridors())."""
+    if kind in CORRIDOR_KINDS:
+        if points is None:
+            raise routing.RouteError(f"Candidate {kind!r} needs the route's points")
+        found = {c["kind"]: c for c in corridors(*points, settings)["corridors"]}
+        if kind not in found:
+            raise routing.RouteError(f"{kind}: {NO_CORRIDOR}")
+        return {**settings, **found[kind]["overrides"]}
     overrides = next((o for k, _, o in CANDIDATES if k == kind), None)
     if overrides is None:
-        raise routing.RouteError(f"Unknown candidate {kind!r}; known: {[k for k, _, _ in CANDIDATES]}")
+        raise routing.RouteError(f"Unknown candidate {kind!r}; known: {[k for k, _, _ in CANDIDATES] + list(CORRIDOR_KINDS)}")
     return {**settings, **overrides}
+
+
+def candidate_label(kind: str, points: list, settings: dict) -> str:
+    if kind in CORRIDOR_KINDS:
+        return next(c["label"] for c in corridors(*points, settings)["corridors"] if c["kind"] == kind)
+    return next(lbl for k, lbl, _ in CANDIDATES if k == kind)
+
+
+# ---------------------------------------------------------------------------
+# Alternative corridors: clearly different ways (e.g. through the Fehmarnsund vs. around Fehmarn)
+# ---------------------------------------------------------------------------
+
+MAX_CORRIDORS = 2
+CORRIDOR_KINDS = tuple(f"corridor_{i}" for i in range(1, MAX_CORRIDORS + 1))
+CORRIDOR_MAX_SHARED = 0.5            # "clearly different": less than 50 % of its length near the shortest route
+CORRIDOR_PENALTIES = (1.0, 3.0, 10.0)   # tried in this order: the smallest extra cost that gives another way
+CORRIDOR_MAX_FACTOR = 2.0            # at most twice as long as the shortest route
+NO_CORRIDOR = "no clearly different corridor found"
+
+
+def _hard_fails(rule_check: dict) -> list[str]:
+    return [r["id"] for r in rule_check["rows"] if r["status"] == "fail" and rule_checker.rule(r["id"])["type"] == "hard"]
+
+
+@functools.lru_cache(maxsize=32)
+def _corridors_cached(key: str) -> dict:
+    points, settings = json.loads(key)
+    base = {k: v for k, v in router_settings(settings).items() if k not in ("weather", "departure")}
+    shortest = routing.route(*points, **base, weather="off", alternative=False)
+    found, avoid = [], [shortest["path"]]
+    for i, kind in enumerate(CORRIDOR_KINDS, 1):
+        got = None
+        for penalty in CORRIDOR_PENALTIES:
+            r = routing.route(*points, **base, weather="off", alternative=False, avoid_paths=avoid, avoid_penalty=penalty)
+            shared = max(routing.shared_fraction(r["path"], p) for p in avoid)   # vs. the shortest AND earlier corridors
+            if shared < CORRIDOR_MAX_SHARED and r["distance_km"] <= CORRIDOR_MAX_FACTOR * shortest["distance_km"]:
+                got = (r, penalty)
+                break
+        if got is None:
+            break
+        r, penalty = got
+        # weather shown, like the shortest candidate (so every candidate is ranked with its weather)
+        overrides = {"avoid_paths": [list(p) for p in avoid], "avoid_penalty": penalty, "weather": "show"}
+        via = [v for v in r.get("via", []) if v not in shortest.get("via", [])]
+        if not via:                             # no new place name: the side of the direct line it keeps to
+            pts = [tools._to_km(lon, lat) for lat, lon in r["path"]]
+            side = routing._side(pts, pts[0], pts[-1])
+            where = f"{side['side']} side" if side and side.get("side") else "another way"
+        else:
+            where = f"via {', '.join(via)}"
+        found.append({"kind": kind, "label": f"Corridor {i} ({where})",
+                      "overrides": overrides, "distance_km": r["distance_km"],
+                      "shares_with_shortest_pct": round(100 * routing.shared_fraction(r["path"], shortest["path"]))})
+        avoid = avoid + [r["path"]]
+    return {"corridors": found, "note": None if found else NO_CORRIDOR}
+
+
+def corridors(from_lat, from_lon, to_lat, to_lon, settings: dict) -> dict:
+    """Up to MAX_CORRIDORS routes that are clearly different from the shortest route (code only):
+    steps near the routes found so far cost extra (routing avoid band), with the smallest penalty
+    that gives a route sharing less than CORRIDOR_MAX_SHARED of its length with every earlier one.
+    Every rule still applies (a cost, not a block); a corridor that fails a hard rule is dropped
+    later (candidates()). {"corridors": [...], "note": None or NO_CORRIDOR}."""
+    keep = {k: v for k, v in settings.items() if k not in ("departure", "weather")}
+    key = json.dumps([[from_lat, from_lon, to_lat, to_lon], keep], sort_keys=True, default=str)
+    return _corridors_cached(key)
 
 
 # ---------------------------------------------------------------------------
@@ -207,7 +329,8 @@ def _bearing(a, b) -> float:
 def passage_plan(from_lat, from_lon, to_lat, to_lon, kind: str, settings: dict) -> dict:
     """The passage plan for one candidate: waypoints with ETA, weather per leg, minimum UKC,
     nearest port of refuge per leg, and the rule-check summary."""
-    r = checked_route(from_lat, from_lon, to_lat, to_lon, candidate_settings(kind, settings))
+    r = checked_route(from_lat, from_lon, to_lat, to_lon,
+                      candidate_settings(kind, settings, [from_lat, from_lon, to_lat, to_lon]))
     speed_kmh = r["speed_kn"] * routing.KM_PER_NM
     departure = routing._departure((r.get("weather") or {}).get("departure_utc") or settings.get("departure"))
     path = r["path"]
@@ -234,7 +357,7 @@ def passage_plan(from_lat, from_lon, to_lat, to_lon, kind: str, settings: dict) 
                      "port_of_refuge_nm": round(port_km / routing.KM_PER_NM, 1)})
     rc = r["rule_check"]
     return {
-        "kind": kind, "label": next(lbl for k, lbl, _ in CANDIDATES if k == kind),
+        "kind": kind, "label": candidate_label(kind, [from_lat, from_lon, to_lat, to_lon], settings),
         "start": r["start"], "end": r["end"], "distance_km": r["distance_km"], "distance_nm": r["distance_nm"],
         "eta_text": r["eta_text"], "departure_utc": departure.isoformat(), "speed_kn": r["speed_kn"],
         "min_ukc_m": round(r["min_depth_m"] - draft, 1), "via": r.get("via", []), "waypoints": waypoints,

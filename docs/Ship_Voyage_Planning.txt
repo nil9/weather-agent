@@ -1,0 +1,441 @@
+Ship Voyage Planning: Modern Rules and Practice
+
+
+
+
+Ship Voyage Planning: Modern Rules and
+Practice
+  ​Nov 26, 2026 · ​@Nilanjan Das
+
+
+
+Purpose and scope
+Every seagoing merchant ship must have a complete voyage plan, from berth to berth,
+before it leaves port. That is a legal duty under SOLAS Chapter V, Regulation 34. The plan
+is the master's risk assessment for the whole passage, and it includes the stretches under
+pilotage.
+
+This document covers large merchant ships: tankers, bulk carriers, container ships, car
+carriers and ro-pax ferries. It sets out:
+
+       the rules that require a voyage plan
+       the four stages of the planning process
+       the factors a navigator must weigh
+       the extra rules that apply in the Baltic
+       the tools used today
+       the open data that can model each factor
+
+It is a reference and learning aid. It is not a substitute for official charts, publications or
+the ship's Safety Management System (SMS).
+
+
+
+Regulatory framework
+SOLAS Chapter V requires the plan. IMO Resolution A.893(21) says how to make it. The
+other instruments below set the constraints that every plan must respect.
+
+
+  Instrument                                      What it means for the voyage plan
+
+  SOLAS V/34 – Safe navigation                    The master must plan the voyage before
+                                                  sailing, following IMO guidelines. V/34-1
+                                                  protects the master's professional
+                                                  judgement on safety.
+
+  IMO Res. A.893(21) – Guidelines for voyage      Sets the four stages (appraisal, planning,
+  planning                                        execution, monitoring) and a berth-to-berth
+                                                  scope.
+
+
+
+
+                                                                                              Page 1 of 9
+Ship Voyage Planning: Modern Rules and Practice
+
+
+
+
+  Instrument                                      What it means for the voyage plan
+
+  SOLAS V/27 – Charts and publications            Charts and nautical publications must be
+                                                  adequate and kept up to date (Notices to
+                                                  Mariners, ENC updates).
+
+  SOLAS V/18, V/19 – Equipment                    Sets the navigation equipment ships must
+                                                  carry, including ECDIS on most large ships.
+                                                  Equipment must be type-approved.
+
+  SOLAS V/10, V/11, V/12 – Routeing, reporting,   Requires compliance with IMO-adopted
+  VTS                                             routeing measures, mandatory ship
+                                                  reporting systems and Vessel Traffic
+                                                  Services.
+
+  SOLAS V/5, V/31 – Weather and danger            Covers weather services and navigational
+  messages                                        warnings, which must be received and acted
+                                                  on.
+
+  STCW Code A-VIII/2                              Covers watchkeeping and voyage planning
+                                                  duties of the master and officers of the
+                                                  watch.
+
+  COLREGs                                         Rule 5 lookout, Rule 6 safe speed, Rule 9
+                                                  narrow channels, Rule 10 traffic separation
+                                                  schemes, Rule 19 restricted visibility.
+
+  ISM Code                                        Requires company procedures for passage
+                                                  planning in the SMS, including checklists,
+                                                  minimum UKC policy and master's standing
+                                                  orders.
+
+  MARPOL (Annex I, V, VI)                         Special areas, Emission Control Areas (SOx
+                                                  0.10 % sulphur fuel; NOx Tier III in NECAs)
+                                                  and discharge limits shape the route and
+                                                  fuel plan.
+
+  ISPS Code                                       Security level and threat areas can force
+                                                  route changes or extra watches.
+
+  IHO S-52, S-57, S-63, S-100                     Chart display and data standards for ECDIS.
+                                                  S-100 ECDIS may be used from 1 Jan 2026
+                                                  and is required for new installations from 1
+                                                  Jan 2029.
+
+  EU rules (VTMIS Directive 2002/59/EC, EU        Cover reporting in EU waters and carbon
+  ETS, FuelEU Maritime)                           cost and fuel rules that affect speed and
+                                                  route choice.
+
+
+
+
+                                                                                              Page 2 of 9
+Ship Voyage Planning: Modern Rules and Practice
+
+
+
+
+  Instrument                                           What it means for the voyage plan
+
+  Industry guidance (ICS Bridge Procedures             Best practice that flag states and vetting
+  Guide, OCIMF, Nautical Institute)                    inspectors expect to see applied.
+
+
+Coastal states add local rules on top, such as pilotage acts, port bye-laws and national VTS
+regulations. The plan must include these too.
+
+
+The four stages (APEM)
+Planning runs in four stages: appraisal, planning, execution and monitoring. Monitoring
+feeds back into the plan whenever conditions change, so the process is a loop, not a one-
+off task.
+
+
+
+
+IMO A.893(21) voyage planning · 4 stages with a feedback loop
+
+The master approves the plan before departure. Every officer of the watch must know it,
+and any change is recorded and briefed.
+
+   1. Appraisal. Gather all relevant information: up-to-date charts and ENCs, sailing
+       directions, lists of lights and radio signals, tide and current tables, Notices to
+       Mariners, weather and ice forecasts, routeing guides, port and pilotage requirements,
+       and the ship's own condition (draught, trim, air draught, manoeuvring data, cargo, fuel
+       and crew).
+   2. Planning. Lay the track berth to berth with waypoints, courses and turn radii. Set the
+      safety contour and safety depth, no-go areas and clearing bearings or parallel-index
+       lines. Mark wheel-over points, UKC and speed limits, reporting and VHF points, pilot
+       boarding points, abort and contingency points, and areas that need extra manning.
+   3. Execution. Fix the ETD and ETA, confirm tidal and current windows, update the plan
+       with the latest weather and warnings, brief the bridge team and pilot, and confirm
+       equipment and engine readiness.
+
+
+
+
+                                                                                                Page 3 of 9
+Ship Voyage Planning: Modern Rules and Practice
+
+
+
+
+   4. Monitoring. Fix the position at an interval suited to the area, using more than one
+       method. Watch cross-track error and the UKC margin, compare actual against
+       forecast conditions, and amend the plan when something changes.
+
+
+Key planning factors
+For a large ship, depth is the hardest constraint and weather is the most variable one.
+Together they set the track, the speed and the timing.
+
+
+  Factor                                 What the navigator checks          Typical rule or limit
+
+  Under-keel                             Charted depth + forecast water     Set by the company SMS and by
+  clearance (UKC)                        level − (draught + squat + wave    ports. The Nautical Institute gives
+                                         and heel allowance)                examples ranging from 50 % of
+                                                                            draught in deep water down to 1.5
+                                                                            % alongside.
+
+  Squat                                  Sinkage at speed in shallow or     Grows roughly with speed
+                                         confined water                     squared. Slowing down is the
+                                                                            main control.
+
+  Air draught                            Clearance under bridges and        Great Belt East Bridge: 65 m.
+                                         power cables at forecast water
+                                         level
+
+  Wind, waves, swell                     Speed loss, rolling, parametric    Weather routing; heavy-weather
+                                         roll, slamming, cargo and          limits in the SMS and cargo
+                                         lashing loads                      securing manual.
+
+  Currents and water                     Set and drift, ETA at critical     Choose timing windows for
+  level                                  points, effect on UKC              shallow passages.
+
+  Visibility                             Fog risk, especially in spring     COLREG Rule 19; safe speed
+                                         and early summer in the Baltic     under Rule 6.
+
+  Routeing measures                      Traffic separation schemes         COLREG Rule 10. IMO Ships'
+                                         (TSS), deep-water routes,          Routeing guide.
+                                         precautionary areas, areas to
+                                         be avoided
+
+  No-go and                              Shoals inside the safety           Marked as no-go on ECDIS, with
+  restricted areas                       contour, wrecks, military firing   clearing distances.
+                                         areas, wind farms, cables,
+                                         anchorages
+
+
+
+
+                                                                                                            Page 4 of 9
+Ship Voyage Planning: Modern Rules and Practice
+
+
+
+
+  Factor                                 What the navigator checks               Typical rule or limit
+
+  Traffic density                        Crossing ferries, fishing               Extra lookout, engine readiness,
+                                         grounds, convergence points             manual steering.
+
+  Pilotage                               Compulsory and recommended              National pilotage acts; IMO
+                                         pilotage areas, pilot boarding          recommendations.
+                                         points
+
+  Reporting and VTS                      Reporting lines, VHF channels,          SOLAS V/11 and V/12.
+                                         information to give
+
+  Ice                                    Ice extent and thickness, ice           National traffic restrictions
+                                         class, icebreaker assistance,           (Finland, Sweden).
+                                         port restrictions
+
+  Environment                            Special areas, ECAs, Particularly       MARPOL; BWM Convention.
+                                         Sensitive Sea Areas (PSSAs),
+                                         ballast water
+
+  Fuel, emissions,                       Bunker plan, ECA fuel                   Just-in-time arrival and slow
+  commercial                             switching, CII rating, EU ETS           steaming are increasingly
+                                         cost, charter-party speed and           common.
+                                         ETA
+
+  Security                               Piracy and conflict areas, GNSS         ISPS Code; flag-state advisories.
+                                         jamming and spoofing
+
+  Contingency                            Abort points, emergency                 Required by A.893(21).
+                                         anchorages, ports of refuge
+
+
+
+
+Baltic Sea specifics
+For a large ship, the Baltic is a shallow sea with one deep entrance, Route T through the
+Great Belt. It also has dense traffic, three mandatory reporting systems and winter ice in
+the north.
+
+
+  Rule or feature                                 What applies                       Source
+
+  Route T (Skagen –                               IMO directs ships over 40,000      IMO MSC resolutions; DMA,
+  Great Belt – Gedser)                            dwt to Route T. The maximum        Navigation through Danish
+                                                  obtainable depth is 17 m in most   Waters
+                                                  parts, reduced to 16.4 m near
+                                                  Vengeancegrund by sand
+                                                  migration.
+
+
+
+
+                                                                                                                 Page 5 of 9
+Ship Voyage Planning: Modern Rules and Practice
+
+
+
+
+  Rule or feature                                 What applies                        Source
+
+  Kattegat deep-water                             “Kattegat North” and “Kattegat      DMA
+  routes                                          South”, recommended for ships
+                                                  with a draught of 10 m or more,
+                                                  with a minimum depth of 19 m.
+
+  “Baltimax” size limit                           Draught about 15.4 m; air           Baltimax
+                                                  draught 65 m, set by the Great
+                                                  Belt East Bridge.
+
+  Pilotage in Route T                             IMO recommends a pilot for          DMA pilotage
+                                                  ships with a draught of 11 m or
+                                                  more. Denmark reports
+                                                  violations to the flag state.
+
+  BELTREP and                                     Mandatory reporting to VTS          IMO MSC.332(90); DMA
+  SOUNDREP                                        Great Belt and VTS Øresund,         MSRS/VTS
+                                                  including route, maximum
+                                                  present draught and cargo, plus
+                                                  any dangerous goods.
+
+  GOFREP (Gulf of                                 Mandatory for ships of 300 GT       Fintraffic
+  Finland)                                        and over; run jointly by Finland,
+                                                  Estonia and Russia.
+
+  Ice and winter                                  Finland and Sweden set              SMHI ice chart
+  navigation                                      minimum ice class and tonnage
+                                                  per port for icebreaker
+                                                  assistance. Ships bound for
+                                                  restricted Gulf of Bothnia ports
+                                                  report to ICE INFO when
+                                                  passing 60° N.
+
+  Emission and special                            The Baltic is a MARPOL special      MARPOL Annexes I, V, VI
+  areas                                           area and an Emission Control
+                                                  Area for SOx and NOx.
+
+
+OCIMF has noted more large tankers transiting Route T since 2022, which has raised
+attention on its depth, currents and pilot use (OCIMF guidelines).
+
+
+Modern tools
+Today the plan is built and checked in ECDIS and fed by shore services. The officer still
+owns every decision.
+
+
+
+
+                                                                                                                Page 6 of 9
+Ship Voyage Planning: Modern Rules and Practice
+
+
+
+
+       ECDIS route planning. Waypoints, cross-track limits, a safety contour and safety
+       depth set from the ship's draught and UKC policy, and an automatic route check for
+       hazards. A wrongly set safety contour is a common factor in groundings.
+       ENC services. Official ENCs (S-57 now, S-101 under S-100 next) with weekly updates
+       and AIO / T&P notices.
+       Weather routing. Shore or onboard optimisers combine wave, wind and current
+       forecasts with the ship's speed-loss curves to balance safety, fuel and ETA.
+       Dynamic UKC systems. Calculate squat and wave response against live water levels
+       for depth-critical passages. IHO S-129 standardises UKC management data.
+       Digital notices and route exchange. Navigational warnings over NAVTEX or digital
+       APIs (for example DMA's Niord service), and S-421 route exchange with VTS and ports
+       for just-in-time arrival.
+       Performance and emissions tools. CII tracking, EU ETS and FuelEU Maritime
+       reporting, and ECA fuel changeover planning.
+       Resilience checks. Cross-checking GNSS against radar and visual fixes, because
+       GNSS interference has become common in parts of the Baltic.
+
+
+Open data for modelling
+Most environmental and regulatory factors can be modelled with free data. The
+exceptions are official ENCs and live traffic. Use these sources for analysis and learning
+only, never for navigation.
+
+
+  Factor                                     Open source                     Notes
+
+  Depth                                      EMODnet Bathymetry DTM          About 115 m grid; WMS/WCS
+                                                                             and downloadable tiles. Too
+                                                                             coarse to detect small shoals.
+
+  Currents, sea level, ice                   Copernicus Marine Baltic        Roughly 1 nm grid; up to 10-day
+                                             physics forecast                forecast, updated twice daily;
+                                                                             15-minute surface fields.
+
+  Waves                                      Copernicus Marine Baltic wave   Hourly wave height, period and
+                                             forecast                        direction, split into wind sea
+                                                                             and swell.
+
+  Waves, currents, wind                      Open-Meteo Marine API           No API key; point queries along
+  (quick start)                                                              a track.
+
+
+
+
+                                                                                                        Page 7 of 9
+Ship Voyage Planning: Modern Rules and Practice
+
+
+
+
+  Factor                                     Open source                    Notes
+
+  TSS and deep-water                         HELCOM routeing dataset;       HELCOM data is for non-
+  routes                                     OpenSeaMap / OSM               commercial use only and
+                                             seamark:* tags                 generalised.
+
+  Restricted areas,                          OpenSeaMap seamark tags via    Coverage depends on
+  buoys, lights                              the Overpass API               volunteer mapping.
+
+  Notices and firing                         DMA Niord REST API             Danish waters only.
+  warnings
+
+  Traffic density                            HELCOM AIS density maps;       Historical only. Live AIS is
+                                             Danish AIS data                usually paid.
+
+  Ice charts and port                        FMI / SMHI ice service         Free; restrictions are published
+  restrictions                                                              as charts and PDFs.
+
+  Pilotage, reporting,                       IMO resolutions and national   Coded as rules and polygons.
+  ECA                                        publications
+
+  Squat and UKC                              Barrass-type formulas          Needs the ship's block
+                                                                            coefficient, speed and draught.
+
+
+Not openly available: official ENCs (licensed), port-specific UKC rules, berth and lock
+data, and real-time navigational warnings outside Denmark.
+
+
+Sources
+       Passage planning – overview of A.893(21) stages
+       Voyage planning and SOLAS V/27, V/34 (Washington State Dept. of Ecology)
+       IMO recommendation on navigation through the entrances to the Baltic Sea
+       HELCOM Recommendation 41/2 – Route T and the Sound
+       DMA – Navigation through Danish Waters, v16 (2025)
+       OCIMF – Guidelines for large ships transiting the Danish Straits
+       Nautical Institute – Under Keel Clearance briefing
+       IMO MSC.332(90) – BELTREP
+       Fintraffic – GOFREP
+       SMHI / FMI ice chart and traffic restrictions
+       Copernicus Marine Baltic physics and wave products
+       EMODnet Bathymetry DTM 2024
+       HELCOM routeing measures dataset
+
+
+
+
+                                                                                                           Page 8 of 9
+Ship Voyage Planning: Modern Rules and Practice
+
+
+
+
+The framework table also draws on general knowledge of SOLAS, COLREGs, STCW, ISM,
+MARPOL and IHO standards, and was not checked against each instrument's current
+consolidated text. Verify it against the latest IMO editions before relying on it.
+
+
+
+
+                                                                                     Page 9 of 9
+

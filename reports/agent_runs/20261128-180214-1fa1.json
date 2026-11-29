@@ -1,0 +1,147 @@
+{
+ "run_id": "20261128-180214-1fa1",
+ "started_utc": "2026-11-28T18:02:14Z",
+ "data_source": "real",
+ "request": {
+  "from_lat": 54.45,
+  "from_lon": 10.45,
+  "to_lat": 54.45,
+  "to_lon": 10.95,
+  "settings": {
+   "profile": "small_sailboat",
+   "draft_m": 2.0,
+   "margin_m": 1.0,
+   "speed_kn": 6,
+   "air_draught_m": 14,
+   "gust_limit_bft": 8,
+   "wind_limit_bft": 6,
+   "waves_limit_m": 1.5
+  }
+ },
+ "models": {
+  "appraisal": "qwen2.5:7b",
+  "planner": "qwen2.5:7b",
+  "explainer": "qwen2.5:7b"
+ },
+ "limits": {
+  "run_seconds": 180,
+  "max_candidates": 5
+ },
+ "steps": [
+  {
+   "agent": "appraisal",
+   "kind": "llm",
+   "model": "qwen2.5:7b",
+   "input": {
+    "from": [
+     54.45,
+     10.45
+    ],
+    "to": [
+     54.45,
+     10.95
+    ],
+    "profile": "small_sailboat",
+    "departure_utc": "2026-11-28T18:01Z"
+   },
+   "tool_calls": [
+    {
+     "name": "get_vessel_profile",
+     "args": {
+      "profile": "small_sailboat"
+     },
+     "seconds": 0.44,
+     "result": "{\"profile\": \"Small sailboat\", \"draft_m\": 2.0, \"margin_m\": 1.0, \"squat_m\": 0.0, \"required_depth_m\": 3.0, \"air_draught_m\": 14, \"speed_kn\": 6, \"wind_limit_bft\": 6, \"waves_limit_m\": 1.5, \"gust_limit_bft\": 8}"
+    },
+    {
+     "name": "get_route_area",
+     "args": {
+      "from": [
+       54.45,
+       10.45
+      ],
+      "to": [
+       54.45,
+       10.95
+      ],
+      "departure_utc": "2026-11-28T18:01Z"
+     },
+     "seconds": 0.0,
+     "result": "{\"start\": \"54.45\\u00b0 N, 10.45\\u00b0 E\", \"destination\": \"Orth (Fehmarn)\", \"straight_line_km\": 32.25, \"shortest_water_route_km\": 43.67, \"eta_text\": \"3 h 56 min\", \"via\": [], \"narrow_passages_used\": [], \"detour_side\": \"north\"}"
+    },
+    {
+     "name": "get_weather_along_route",
+     "args": {
+      "departure_utc": "2026-11-28T18:01Z",
+      "from": [
+       54.45,
+       10.45
+      ],
+      "to": [
+       54.45,
+       10.95
+      ]
+     },
+     "seconds": 0.0,
+     "result": "{\"departure_utc\": \"2026-11-28T18:01Z\", \"forecast_start_utc\": \"2026-11-28T00:00Z\", \"forecast_end_utc\": \"2026-12-01T23:00Z\", \"legs\": 15, \"worst\": {\"leg\": 10, \"time_utc\": \"2026-11-28T20:30Z\", \"wind_bft\": 6, \"gust_bft\": 7, \"waves_m\": 0.9, \"status\": \"yellow\"}, \"rough_legs\": 0, \"no_forecast_legs\": 0, \"limits\": {\"wind_limit_bft\": 6, \"waves_limit_m\": 1.5, \"caution_from_bft\": 5, \"caution_waves_m\": 1.0}, \"source\": \"Open-Meteo.com Forecast + Marine (CC BY 4.0)\", \"note\": null, \"forecast_covers_whole_trip\": true, \"wind_above_limit_somewhere\": false}"
+    },
+    {
+     "name": "get_zones_near_route",
+     "args": {
+      "from": [
+       54.45,
+       10.45
+      ],
+      "to": [
+       54.45,
+       10.95
+      ],
+      "departure_utc": "2026-11-28T18:01Z"
+     },
+     "seconds": 0.0,
+     "result": "{\"zones_avoided\": [\"Schie\\u00dfgebiet Putlos\", \"Schie\\u00dfgebiet Todendorf\"], \"zones_crossed\": [], \"wind_farms_avoided\": [], \"wind_farms_crossed\": [], \"exercise_areas_crossed\": [\"SCHOEN\", \"MCM 3\"], \"nearest_zone\": \"Schie\\u00dfgebiet Todendorf\", \"nearest_zone_km\": 0.62}"
+    },
+    {
+     "name": "get_depth_situation",
+     "args": {
+      "from": [
+       54.45,
+       10.45
+      ],
+      "to": [
+       54.45,
+       10.95
+      ],
+      "departure_utc": "2026-11-28T18:01Z"
+     },
+     "seconds": 0.0,
+     "result": "{\"min_depth_m\": 6.6, \"required_depth_m\": 3.0, \"ukc_m\": 4.6, \"spare_over_required_m\": 3.6, \"min_depth_at\": [54.45021, 10.94902], \"depth_rule_extra_km\": 0.0, \"enough_depth_everywhere\": true}"
+    }
+   ],
+   "llm_calls": 3,
+   "retries": 1,
+   "problems": [
+    [
+     "do not claim safety or guarantees (ensuring); only report the tool results and the verdict"
+    ],
+    [
+     "do not claim safety or guarantees (ensuring); only report the tool results and the verdict"
+    ]
+   ],
+   "output": null,
+   "status": "failed",
+   "error": "invalid hand-over after one retry",
+   "seconds": 21.09
+  }
+ ],
+ "status": "failed",
+ "stage": "appraisal",
+ "error": "Stopped at the appraisal stage: invalid hand-over after one retry.",
+ "problems": [
+  "do not claim safety or guarantees (ensuring); only report the tool results and the verdict"
+ ],
+ "result": null,
+ "seconds": 21.2,
+ "llm_calls": 3,
+ "tool_calls": 5
+}
