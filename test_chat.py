@@ -418,6 +418,31 @@ def route_and_safety(day):
 HH_ROUTES = {"Heiligenhafen -> Damp": {"from_lat": 54.375, "from_lon": 11.03, "to_lat": 54.58, "to_lon": 10.03},
              "Heiligenhafen -> Gelting": {"from_lat": 54.40, "from_lon": 11.02, "to_lat": 54.765, "to_lon": 10.0}}
 RODSAND_ROUTE = {"from_lat": 54.55, "from_lon": 11.40, "to_lat": 54.55, "to_lon": 11.85}   # through both farms (straight)
+# West -> east of Fehmarn, small sailboat: two alternative corridors (via Fehmarnsund, north side).
+FEHMARN_ROUTE = {"from_lat": 54.45, "from_lon": 10.95, "to_lat": 54.50, "to_lon": 11.35, "profile": "small_sailboat",
+                 "weather": "show"}
+KIEL_ROUTE = {"from_lat": 54.40, "from_lon": 10.20, "to_lat": 54.48, "to_lon": 10.30, "profile": "small_sailboat"}  # no corridor
+
+
+def corridor_ok(kind):
+    """Regression (HTTP 500 with a corridor selected): built in code, about the chosen corridor."""
+    def check(r):
+        text = r["answer"]
+        if not r.get("built_in_code") or "not for navigation" not in text.lower():
+            return False, f"not a code-built route answer: {text[:80]!r}"
+        if kind == "why" and "alternative corridor" not in text:
+            return False, "the breakdown has no corridor step"
+        if kind == "weather" and chat.ROUTE_WEATHER_TOOL not in {t["name"] for t in r["tools_used"]}:
+            return False, "the weather along the corridor was not used"
+        if kind == "rules" and "Your route: rule check" not in (r.get("scope") or []):
+            return False, "no rule check"
+        return True, f"{kind} answer for the corridor"
+    return check
+
+
+def candidate_missing(r):
+    ok = "can't be computed" in r["answer"] and "no clearly different corridor found" in r["answer"]
+    return ok, "says the chosen corridor can't be computed" if ok else f"got: {r['answer'][:90]!r}"
 
 
 def main_reason_ok(route):
@@ -609,6 +634,17 @@ def route_cases():
         ("route", "Which route do you recommend?", [], rules_ok(kind="recommend"), None,
          {**RODSAND_ROUTE, "weather": "show"}),
         ("route", "Which rules does it break?", [], no_route, None, None),
+    ] + [
+        # Regression: HTTP 500 when a corridor candidate was selected (chat tools got the route's
+        # points twice). Every kind of question, with corridor_1 and corridor_2.
+        case for kind in ("corridor_1", "corridor_2") for case in [
+            ("regression", "Is it safe to sail tomorrow?", [], corridor_ok("weather"), None, {**FEHMARN_ROUTE, "candidate": kind}),
+            ("regression", "Why this route?", [], corridor_ok("why"), None, {**FEHMARN_ROUTE, "candidate": kind}),
+            ("regression", "Which rules does it break?", [], corridor_ok("rules"), None, {**FEHMARN_ROUTE, "candidate": kind}),
+            ("regression", "How windy is it today?", [], answered, None, {**FEHMARN_ROUTE, "candidate": kind}),
+        ]
+    ] + [
+        ("regression", "Is it safe to sail tomorrow?", [], candidate_missing, None, {**KIEL_ROUTE, "candidate": "corridor_1"}),
     ]
 
 
@@ -899,6 +935,27 @@ def test_code(cases) -> int:
     check("code-built route-weather answers state each fact once", not any(repeated_facts(chat.route_weather_answer(
         json.loads(chat.route_weather_tool(ROUTE)()), q)) for q in ("how safe is my route", "weather on my route?",
                                                                     "worst on my route?", "storm along the way?")))
+    # Never a bare 500: an unexpected error becomes a JSON message, and the traceback is logged.
+    import app
+    saved_answer = chat.answer_question
+    log_path = tools.REPORTS_DIR / app.CHAT_ERROR_LOG
+    before = log_path.read_text(encoding="utf-8") if log_path.exists() else ""
+
+    def broken(*_args, **_kwargs):
+        raise KeyError("test: a bug in a chat tool")
+    chat.answer_question = broken
+    try:
+        resp = app.ask(app.ChatRequest(question="Is it safe to sail tomorrow?", history=[]))
+    finally:
+        chat.answer_question = saved_answer
+    after = log_path.read_text(encoding="utf-8") if log_path.exists() else ""
+    check("an unexpected chat error: JSON 500 with a readable message, not a bare 500",
+          resp.status_code == 500 and json.loads(resp.body)["detail"] == app.CHAT_ERROR)
+    check("... and the traceback is logged (reports/logs/chat_errors.log)",
+          "KeyError: 'test: a bug in a chat tool'" in after[len(before):])
+    log_path.write_text(before, encoding="utf-8")            # the test leaves no entry behind
+    check("page: a response that isn't JSON gives a readable message (readJson), the chat uses it",
+          "async function readJson(r)" in PAGE and "can't read" in PAGE and "await r.json()" not in PAGE)
     check("repeated sentences removed, line breaks kept",
           chat.without_repeats("A. B.\n- R-1 x.\nA. C. Not for navigation. Not for navigation.")
           == "A. B.\n- R-1 x.\nC. Not for navigation.")

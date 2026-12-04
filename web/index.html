@@ -382,6 +382,18 @@
 // The page only DISPLAYS /api/forecast. All numbers were computed by the Python tools.
 
 // Build DOM elements safely: text is always inserted as text, never as HTML.
+// A server answer as JSON. If it isn't JSON (e.g. a proxy or a crash page), a readable
+// message instead of a parser error.
+async function readJson(r) {
+  const text = await r.text();
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    throw new Error(`The server answered with an error (HTTP ${r.status}) that the page can't read. ` +
+                    "Please try again; the details are in the server log.");
+  }
+}
+
 function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -570,7 +582,7 @@ async function selectPoint(latlng) {
     .setLatLng(latlng).setContent("Computing…").openOn(map);
   try {
     const r = await fetch(`/api/forecast_at?lat=${latlng.lat.toFixed(4)}&lon=${latlng.lng.toFixed(4)}`);
-    const body = await r.json();
+    const body = await readJson(r);
     if (!r.ok) {
       const msg = el("div", "error", r.status === 400 ? body.detail : "Error: " + (body.detail || r.statusText));
       note.setContent(msg);
@@ -728,7 +740,7 @@ async function loadReference(data) {
   let body;
   try {
     const r = await fetch(`/api/reference?lat=${data.sea_point.lat}&lon=${data.sea_point.lon}`);
-    body = r.ok ? await r.json() : { available: false, reason: "Open-Meteo not available" };
+    body = r.ok ? await readJson(r) : { available: false, reason: "Open-Meteo not available" };
   } catch (err) {
     body = { available: false, reason: "Open-Meteo not available" };
   }
@@ -803,7 +815,7 @@ function drawComparison(panel) {
 // ---------------------------------------------------------------- load
 fetch("/api/forecast")
   .then(async r => {
-    const body = await r.json();
+    const body = await readJson(r);
     if (!r.ok) throw new Error(body.detail || r.statusText);
     return body;
   })
@@ -817,7 +829,7 @@ fetch("/api/forecast")
     }
     try {                                   // optional: only exists after compare_models.py
       const r = await fetch("/api/model_comparison");
-      if (r.ok) comparison = await r.json();
+      if (r.ok) comparison = await readJson(r);
     } catch (err) { /* no comparison: the section stays hidden */ }
     drawArea(data);
     show(data, true);
@@ -912,7 +924,7 @@ async function ask(question) {
       body: JSON.stringify({ question, history: chatHistory.slice(-MAX_HISTORY), point: selectedPoint,
                              route: routeRequest }),     // null if no route is planned
     });
-    const body = await r.json();
+    const body = await readJson(r);
     if (!r.ok) {
       const detail = Array.isArray(body.detail) ? "Invalid question." : body.detail;
       throw new Error(detail || r.statusText);
@@ -1034,7 +1046,7 @@ function setDeparture(when) {
   document.getElementById("route-departure").value = local.toISOString().slice(0, 16);
 }
 setDeparture(new Date());
-const clockReady = fetch("/api/clock").then(r => r.ok ? r.json() : null).then(info => {
+const clockReady = fetch("/api/clock").then(r => r.ok ? readJson(r) : null).then(info => {
   if (!info) return;
   setDeparture(new Date(info.now_utc));
   const note = document.getElementById("route-clock");
@@ -1201,7 +1213,7 @@ async function loadCandidates() {
   const request = routeRequest;
   try {
     const r = await fetch("/api/route_candidates?" + new URLSearchParams(request));
-    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+    if (!r.ok) throw new Error((await readJson(r)).detail || r.statusText);
     const reader = r.body.getReader(), decoder = new TextDecoder();
     let buffer = "", result = null;
     for (;;) {
@@ -1372,7 +1384,7 @@ async function planWithAgents() {
   const timer = setInterval(tick, 1000);
   try {
     const r = await fetch("/api/agent_plan?" + new URLSearchParams(routeRequest));
-    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+    if (!r.ok) throw new Error((await readJson(r)).detail || r.statusText);
     const reader = r.body.getReader(), decoder = new TextDecoder();
     let buffer = "", result = null;
     for (;;) {
@@ -1482,7 +1494,7 @@ async function loadPlan() {
   try {
     const q = new URLSearchParams({ ...request, kind });
     const r = await fetch("/api/passage_plan?" + q);
-    const plan = await r.json();
+    const plan = await readJson(r);
     if (!r.ok) throw new Error(plan.detail || r.statusText);
     if (kind !== chosenKind) return;
     planBox.replaceChildren(el("h3", null, `Passage plan: ${plan.label}`));
@@ -1548,7 +1560,7 @@ async function loadProfiles() {
   try {
     const r = await fetch("/api/vessel_profiles");
     if (!r.ok) return;
-    vesselProfiles = await r.json();
+    vesselProfiles = await readJson(r);
     const select = document.getElementById("route-profile");
     select.replaceChildren();
     Object.entries(vesselProfiles.profiles).forEach(([name, p]) => {
@@ -1750,7 +1762,7 @@ async function loadRouteArea() {
   try {
     const r = await fetch("/api/route_area");
     if (!r.ok) return;                             // the server still rejects outside clicks
-    routeArea = await r.json();
+    routeArea = await readJson(r);
     L.rectangle([[routeArea.lat_min, routeArea.lon_min], [routeArea.lat_max, routeArea.lon_max]],
                 { color: "#8aa4b8", weight: 1, opacity: 0.8, dashArray: "6 6", fill: false, interactive: false })
       .addTo(routeAreaLayer);
@@ -1813,7 +1825,7 @@ async function computeRoute(from, to) {
   const q = new URLSearchParams(request);
   try {
     const r = await fetch("/api/route?" + q);
-    const body = await r.json();
+    const body = await readJson(r);
     if (run !== routeRun) return;                  // the settings changed meanwhile
     if (!r.ok) {
       throw Object.assign(new Error(Array.isArray(body.detail) ? "Invalid points or settings." : body.detail),
@@ -1898,7 +1910,7 @@ let recalcTimer = null;
 async function loadExplain(request, forRoute) {
   try {
     const r = await fetch("/api/route_explain?" + new URLSearchParams(request));
-    const body = await r.json();
+    const body = await readJson(r);
     if (lastRoute !== forRoute) return;            // a newer route replaced this one
     lastExplain = r.ok ? body : { error: body.detail || r.statusText };
   } catch (err) {
@@ -1942,8 +1954,8 @@ async function loadZones() {
   zonesLoaded = true;
   try {
     const r = await fetch("/api/route_zones");
-    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
-    const data = await r.json();
+    if (!r.ok) throw new Error((await readJson(r)).detail || r.statusText);
+    const data = await readJson(r);
     turbines = [];
     L.geoJSON(data, {
       interactive: true,
@@ -1983,8 +1995,8 @@ async function loadShallow() {
   shallowKey = key;
   try {
     const r = await fetch("/api/route_shallow?" + new URLSearchParams({ draft_m, margin_m, profile, speed_kn }));
-    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
-    const m = await r.json();
+    if (!r.ok) throw new Error((await readJson(r)).detail || r.statusText);
+    const m = await readJson(r);
     if (shallowKey !== key) return;                 // settings changed meanwhile
     const bytes = Uint8Array.from(atob(m.bits), ch => ch.charCodeAt(0));
     const bit = i => (bytes[i >> 3] >> (7 - (i & 7))) & 1;

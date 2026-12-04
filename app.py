@@ -29,7 +29,9 @@ length-checked; the LLM can only use read-only tools.
 Run:  python app.py   then open http://127.0.0.1:8000
 """
 import json
-from datetime import datetime
+import logging
+import traceback
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -342,6 +344,30 @@ def ask(request: ChatRequest):
         raise HTTPException(400, str(exc))
     except chat.ChatUnavailable as exc:
         raise HTTPException(503, f"The local LLM is not reachable (is Ollama running?): {exc}")
+    except Exception:                             # a bug: never a bare 500, and never lose the traceback
+        log_chat_error(request)
+        return JSONResponse(status_code=500, content={"detail": CHAT_ERROR})
+
+
+CHAT_ERROR = "Something went wrong answering this question; the error is logged."
+CHAT_ERROR_LOG = "logs/chat_errors.log"               # inside reports/
+chat_log = logging.getLogger("weather.chat")
+
+
+def log_chat_error(request: "ChatRequest"):
+    """The traceback with the question and route, to the server log and reports/logs/chat_errors.log."""
+    trace = traceback.format_exc()
+    route = request.route.model_dump() if request.route else None
+    entry = (f"--- {datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ} question={request.question!r} "
+             f"route={json.dumps(route, default=str)}\n{trace}\n")
+    chat_log.error("chat error for %r\n%s", request.question, trace)
+    try:
+        path = tools._safe_path(tools.REPORTS_DIR, CHAT_ERROR_LOG)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as f:
+            f.write(entry)
+    except OSError:
+        chat_log.exception("could not write %s", CHAT_ERROR_LOG)
 
 
 @app.on_event("startup")

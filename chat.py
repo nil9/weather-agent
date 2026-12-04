@@ -1393,8 +1393,23 @@ def answer_question(question: str, history: list[dict] | None = None,
     runs out, the answer is TIME_LIMIT_ANSWER (with "timed_out": True), never a crash.
     """
     deadline = time.monotonic() + CHAT_TIME_LIMIT_S
+    candidate_note = None
+    if route and route.get("candidate"):
+        # The chosen candidate (e.g. corridor_1) must exist for these points: checked in code first.
+        try:
+            with_candidate(route)
+        except routing.RouteError as exc:
+            candidate_note = (f"Your chosen candidate ({route['candidate']}) can't be computed: {exc.short or exc}. "
+                              "Choose another candidate in the Route tab.")
+            if is_route_question(question):
+                data = tools.load_forecast_data(point)
+                return {"answer": f"{candidate_note} {routing.NOT_FOR_NAVIGATION}", "tools_used": [], "safety": [],
+                        "on_topic": True, "built_in_code": True, "point": data["sea_point"], "scope": ["Your route"]}
+            route = None                                  # a plain weather question: the sea point
     try:
         result = _answer_question(question, history, point, deadline, route)
+        if candidate_note:
+            result = {**result, "answer": f"({candidate_note} Answering for the sea point.) {result['answer']}"}
         aspects = unknown_aspects(question)
         if aspects and result["answer"] != TIME_LIMIT_ANSWER:
             # Said first, in code: what the system has no data for; then what is available.
@@ -1406,6 +1421,13 @@ def answer_question(question: str, history: list[dict] | None = None,
                  if point else tools._load_forecast_json()["sea_point"])
         return {"answer": TIME_LIMIT_ANSWER, "tools_used": [], "safety": [], "on_topic": True,
                 "timed_out": True, "point": where}
+
+
+def is_route_question(question: str) -> bool:
+    """Does the question need the planned route (route words, or any route intent)?"""
+    kinds = split_route_question(question)
+    return bool(ROUTE_WORDS.search(question) or any(kinds[k] for k in (
+        "why", "route_weather", "rules", "why_not_shortest", "recommend", "clarify")))
 
 
 def route_tool(route: dict):

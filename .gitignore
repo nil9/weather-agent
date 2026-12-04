@@ -2,3 +2,5 @@
 # fetched real data (DWD / Open-Meteo cache); tests/fixtures/ IS committed
 data/real/
 __pycache__/
+reports/agent_runs/
+reports/logs/chat_errors.log

@@ -311,7 +311,10 @@ def corridors(from_lat, from_lon, to_lat, to_lon, settings: dict) -> dict:
     that gives a route sharing less than CORRIDOR_MAX_SHARED of its length with every earlier one.
     Every rule still applies (a cost, not a block); a corridor that fails a hard rule is dropped
     later (candidates()). {"corridors": [...], "note": None or NO_CORRIDOR}."""
-    keep = {k: v for k, v in settings.items() if k not in ("departure", "weather")}
+    # Only route settings: callers (the chat's chosen candidate) may pass the whole route, with its
+    # points and "candidate" in it; those must not reach routing.route() a second time.
+    keep = {k: v for k, v in settings.items()
+            if k not in ("departure", "weather", "candidate", "from_lat", "from_lon", "to_lat", "to_lon")}
     key = json.dumps([[from_lat, from_lon, to_lat, to_lon], keep], sort_keys=True, default=str)
     return _corridors_cached(key)
 

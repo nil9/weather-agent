@@ -87,7 +87,9 @@ Python tools do every calculation. The local LLM only picks which tools to call 
 
 | 45 | **Same candidate set** — the single step ranks the corridors too (code only; a corridor equal to a standard candidate is a duplicate); the agents always check the single step's whole set at the requested departure (code adds what the planner leaves out: `planner.ensure_standard_set`, trace `added_by_code`), so the planner's job is the departure exploration; "Agents vs. single step" shows the candidate set at the requested departure and the later departures explored | ✅ Done |
 
-*Last updated: end of step 45.*
+| 46 | **Chat with a corridor selected** — fixed an HTTP 500: the chat passed the whole route (with its points) as settings to `voyage.corridors()`, so `routing.route()` got the points twice; `corridors()` now takes only route settings. A chosen candidate that can't be computed (e.g. no corridor for these points) gets a clear answer for route questions, and a note before sea-point answers. `/api/chat` never returns a bare 500: unexpected errors give JSON "Something went wrong answering this question; the error is logged." and the traceback goes to the server log and `reports/logs/chat_errors.log`; the page reads every response with `readJson()` (a readable message instead of a parser error) | ✅ Done |
+
+*Last updated: end of step 46.*
 
 `experiments.py` doesn't change the diagrams. It imports `agent.py`, swaps the task, the system prompt
 or entries in `agent.TOOL_FUNCTIONS`, and redirects `write_report` to `reports/experiment_<scenario>.md`.

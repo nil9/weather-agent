@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-28T16:50:19Z",
+  "generated_at": "2026-12-04T10:50:05Z",
   "sea_point": {
     "id": "SEA",
     "name": "Kiel Bay (open water)",
@@ -51,40 +51,38 @@
   "forecast": {
     "daily": [
       {
-        "date": "2026-11-28",
-        "from_utc": "17:00",
-        "temp_min_c": -1.9,
-        "temp_max_c": -0.6,
-        "pressure_mean_hpa": 1032.5,
-        "wind_max_ms": 5.8,
+        "date": "2026-12-04",
+        "from_utc": "11:00",
+        "temp_min_c": -0.3,
+        "temp_max_c": 1.6,
+        "pressure_mean_hpa": 1041.3,
+        "wind_max_ms": 3.2,
         "wind_warning": null
       },
       {
-        "date": "2026-11-29",
-        "temp_min_c": -2.4,
-        "temp_max_c": -0.1,
-        "pressure_mean_hpa": 1029.7,
-        "wind_max_ms": 5.9,
+        "date": "2026-12-05",
+        "temp_min_c": -0.8,
+        "temp_max_c": 1.6,
+        "pressure_mean_hpa": 1041.6,
+        "wind_max_ms": 3.2,
         "wind_warning": null
       },
       {
-        "date": "2026-11-30",
-        "temp_min_c": -2.5,
-        "temp_max_c": -0.2,
-        "pressure_mean_hpa": 1028.8,
-        "wind_max_ms": 5.9,
+        "date": "2026-12-06",
+        "temp_min_c": -0.8,
+        "temp_max_c": 1.6,
+        "pressure_mean_hpa": 1041.7,
+        "wind_max_ms": 3.2,
         "wind_warning": null
       }
     ],
     "pressure_trend": {
-      "label": "falling",
-      "change_hpa": -3.7,
-      "from_hpa": 1032.5,
-      "to_hpa": 1028.8
+      "label": "steady",
+      "change_hpa": 0.4,
+      "from_hpa": 1041.3,
+      "to_hpa": 1041.7
     },
-    "warnings": [
-      "Falling pressure: -3.7 hPa over the period"
-    ],
+    "warnings": [],
     "stations_used": [
       "KIEL-HOLTENAU",
       "SCHOENHAGEN",
@@ -96,6 +94,6 @@
   "report": "reports/real/forecast_report.md",
   "model": "qwen2.5:7b",
   "data_source": "real",
-  "data_time": "2026-11-28T16:00:00Z",
+  "data_time": "2026-12-04T10:00:00Z",
   "data_note": null
 }
