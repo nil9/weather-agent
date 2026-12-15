@@ -89,7 +89,9 @@ Python tools do every calculation. The local LLM only picks which tools to call 
 
 | 46 | **Chat with a corridor selected** — fixed an HTTP 500: the chat passed the whole route (with its points) as settings to `voyage.corridors()`, so `routing.route()` got the points twice; `corridors()` now takes only route settings. A chosen candidate that can't be computed (e.g. no corridor for these points) gets a clear answer for route questions, and a note before sea-point answers. `/api/chat` never returns a bare 500: unexpected errors give JSON "Something went wrong answering this question; the error is logged." and the traceback goes to the server log and `reports/logs/chat_errors.log`; the page reads every response with `readJson()` (a readable message instead of a parser error) | ✅ Done |
 
-*Last updated: end of step 46.*
+| 47 | **Plan: wind resistance** — `docs/wind_resistance_plan.md` (approved): a pure-function package `wind/` in four build steps (apparent wind β / V_rel, Kwon speed loss with ∇ = C_B·L·B·T from the current draft, leg times and ETA, time-dependent Dijkstra behind a flag); new rule R-SPD-01; no code yet | 📝 Planned |
+
+*Last updated: end of step 47 (plan only).*
 
 `experiments.py` doesn't change the diagrams. It imports `agent.py`, swaps the task, the system prompt
 or entries in `agent.TOOL_FUNCTIONS`, and redirects `write_report` to `reports/experiment_<scenario>.md`.
