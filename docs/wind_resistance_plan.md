@@ -150,26 +150,76 @@ and the existing fields are unchanged.
 ## Step 2: `speed_loss.py`: Kwon's speed loss
 
 **What it computes.** Kwon (2008): the percentage of speed lost in wind and waves, from the
-Beaufort number BN, the weather direction β and the ship's form.
+Beaufort number BN, the weather direction β and the ship's form. The formulas and tables below
+are the published ones, as reproduced in the JMSE 2025 paper (see **Sources** at the end). Each
+one names the paper's equation or table. The paper uses other symbols: Cμ = our C_β,
+ΔR = our C_U, C_F = our C_Form, Fr = our Fn, B_N = our BN.
+
+**The speed loss** (Equation (1) of the JMSE 2025 paper, written there ΔV/V₁ = Cμ · ΔR · C_F):
 
 ```
 ΔV/V (%) = C_β · C_U · C_Form            V_eff = V0 · (1 − ΔV/V / 100)
-
-C_Form  (form coefficient, BN and displacement ∇ in m³):
-        laden / normal ships:  0.5·BN + BN^6.5 / (2.7 · ∇^(2/3))
-        ballast:               0.7·BN + BN^6.5 / (2.7 · ∇^(2/3))
-        container ships:       0.7·BN + BN^6.5 / (22  · ∇^(2/3))
-C_β     (direction reduction, from β):
-        head      (0–30°):    2·C_β = 2
-        bow      (30–60°):    2·C_β = 1.7 − 0.03·(BN − 4)²
-        beam     (60–150°):   2·C_β = 0.9 − 0.06·(BN − 6)²
-        following (150–180°): 2·C_β = 0.4 − 0.03·(BN − 8)²
-C_U     (speed reduction, from C_B and the Froude number Fn = V / √(g·L)):
-        one quadratic in Fn per block coefficient (C_B 0.55 … 0.85, laden / ballast rows)
 ```
 
-The coefficient table will be copied from Kwon's paper and checked against it before any code
-is written. The unit tests pin the published values, so a typo fails a test.
+The product is the loss in percent. The paper's worked example (its Equation (10)) uses
+"1 · 0.85 · 9.59 %", that is C_β · C_U · C_Form.
+
+**The Froude number** (Equation (2) of the JMSE 2025 paper, V₁ = Fr · √(L_PP · g), SI units):
+Fn = V / √(g · L), with V the calm-water speed in m/s, L the length between perpendiculars in m
+(our `length_m`), and g = 9.81 m/s².
+
+**C_β, the direction reduction coefficient** (Table 2 of the JMSE 2025 paper, Cμ there). The table
+gives 2·C_β, so it is divided by 2. β is the angle between the bow and the direction the weather
+comes from (step 1):
+
+| Weather direction | β | Table 2 (2·C_β) | C_β |
+|---|---|---|---|
+| head | 0–30° | 2 | 1.0 |
+| bow | 30–60° | 1.7 − 0.03(BN − 4)² | (1.7 − 0.03(BN − 4)²) / 2 |
+| beam | 60–150° | 0.9 − 0.06(BN − 6)² | (0.9 − 0.06(BN − 6)²) / 2 |
+| following | 150–180° | 0.4 − 0.03(BN − 8)² | (0.4 − 0.03(BN − 8)²) / 2 |
+
+Table 2 prints the head sector as "0°" and starts the bow sector at 30°, so 0–30° counts as head.
+At high BN the direction factors cross and can go negative (e.g. BN 10: beam −0.03, following
+0.14). A negative product becomes 0 % (decision 5).
+
+**C_U, the speed correction factor** (Table 3 of the JMSE 2025 paper, ΔR there), with Fn as above:
+
+| C_B | Loading (Table 3) | C_U |
+|---|---|---|
+| 0.55 | normal | 1.7 − 1.4 Fn − 7.4 Fn² |
+| 0.60 | normal | 2.2 − 2.5 Fn − 9.7 Fn² |
+| 0.65 | normal | 2.6 − 3.7 Fn − 11.6 Fn² |
+| 0.70 | normal | 3.1 − 5.3 Fn − 12.4 Fn² |
+| 0.75 | loaded or normal | 2.4 − 10.6 Fn − 9.5 Fn² |
+| 0.80 | loaded or normal | 2.6 − 13.1 Fn − 15.1 Fn² |
+| 0.85 | loaded or normal | 3.1 − 18.7 Fn − 28.0 Fn² |
+| 0.75 | ballast | 2.6 − 12.5 Fn − 13.5 Fn² |
+| 0.80 | ballast | 3.0 − 16.3 Fn − 21.6 Fn² |
+| 0.85 | ballast | 3.4 − 20.9 Fn − 31.8 Fn² |
+
+- **`laden` profiles:** they use the "normal" / "loaded or normal" rows.
+- **`ballast` profiles:** they use the ballast rows. A ballast C_B below 0.75 is outside the table.
+- **Between rows:** for a C_B between two rows, C_U is computed on both neighbouring rows at the
+  same Fn and interpolated linearly in C_B. For example, the large ship's 0.82 lies between 0.80
+  and 0.85.
+
+**C_Form, the ship form coefficient** (Table 4 of the JMSE 2025 paper, C_F there), with ∇ the
+displacement volume in m³ (computed, see below):
+
+| Ship (Table 4) | C_Form |
+|---|---|
+| all ships except container ships, loaded (our `laden`) | 0.5 BN + BN^6.5 / (2.7 ∇^(2/3)) |
+| all ships except container ships, ballast (our `ballast`) | 0.7 BN + BN^6.5 / (2.7 ∇^(2/3)) |
+| container ships, normal loading (not offered: no profile uses it) | 0.7 BN + BN^6.5 / (22.0 ∇^(2/3)) |
+
+**Validity** (JMSE 2025 paper, Section 2.2): "block coefficients ranging from 0.55 to 0.85 and
+Froude numbers from 0.05 to 0.30". Outside it, or when C_U ≤ 0, the result is "outside Kwon's
+range" (decisions 8 and 9).
+
+These values were checked on 2026-12-15 against the text of the paper's PDF (Tables 2–4 and
+Equations (1), (2) and (10)): they match row by row. The unit tests pin them, so a typo fails a
+test.
 
 **What BN stands for.** Kwon's Beaufort number describes the whole weather state: the wind
 **plus the typical wind-generated waves** that go with that Beaufort force. The waves are
@@ -182,8 +232,8 @@ end of this document).
 | `froude_number(speed_ms, length_m)` | V, L | Fn |
 | `c_form(bn, displacement_m3, profile)` | BN, ∇ (from `displacement_m3()` below), the profile's `load_condition` (`"laden"` / `"ballast"`) | C_Form |
 | `c_beta(bn, beta_deg)` | BN, β | C_β |
-| `c_u(block_coefficient, froude)` | C_B, Fn | C_U (interpolated between table rows) |
-| `speed_loss(bn, beta_deg, speed_kn, draft_m, profile)` | BN, β, V0, the current draft, the profile (`length_m`, `beam_m`, `block_coefficient`, `load_condition`); ∇ is computed inside from the draft | `{"loss_pct", "v_eff_kn", "c_beta", "c_u", "c_form", "fn", "displacement_m3", "capped"}`, or `None` with a reason when C_B is outside the table. `loss_pct` is limited to 0–50 % (decision 5): never a speed gain, and `capped: true` when Kwon's value was above 50 % |
+| `c_u(block_coefficient, froude, load_condition)` | C_B, Fn, `laden` / `ballast` | C_U from Table 3 (interpolated between C_B rows), or None outside the table |
+| `speed_loss(bn, beta_deg, speed_kn, draft_m, profile)` | BN, β, V0, the current draft, the profile (`length_m`, `beam_m`, `block_coefficient`, `load_condition`); ∇ is computed inside from the draft | `{"loss_pct", "v_eff_kn", "c_beta", "c_u", "c_form", "fn", "displacement_m3", "capped"}`, or **`None` with a reason, "outside Kwon's range"**, when C_B is outside 0.55–0.85, a ballast C_B is below 0.75, Fn is outside 0.05–0.30 (decision 9), or C_U ≤ 0 (decision 8). `loss_pct` is limited to 0–50 % (decision 5): never a speed gain, and `capped: true` when Kwon's value was above 50 % |
 
 BN is passed in (`route_weather` already computes `wind_bft` per leg with `tools._beaufort`), so
 `wind/` needs no project import.
@@ -199,12 +249,12 @@ draft in the Route tab. So the profile stores the hull's dimensions, and code co
 **New vessel-profile values** (`rules/vessel_profiles.yaml`; proposed example values, not data
 of a real vessel). `block_coefficient` is already there.
 
-| Profile | `length_m` (L) | `beam_m` (B) | `load_condition` | `speed_loss_model` | ∇ at the profile's draft (computed, for reference) |
-|---|---|---|---|---|---|
-| small_sailboat | 10 | 3.3 | — (ignored) | `none` (decision 2: C_B 0.40 is outside Kwon's table) | not used |
-| motor_yacht | 14 | 4.2 | — (ignored) | `none` (decision 2: C_B 0.45 is outside Kwon's table) | not used |
-| coaster | 88 | 13.5 | `laden` | `kwon` | 0.75 · 88 · 13.5 · 5.5 ≈ 4 900 m³ |
-| large_ship | 225 | 32.3 | `laden` | `kwon` | 0.82 · 225 · 32.3 · 12.5 ≈ 74 500 m³ |
+| Profile | `length_m` (L) | `beam_m` (B) | `load_condition` | `speed_loss_model` | default `speed_kn` | ∇ at the profile's draft (computed, for reference) |
+|---|---|---|---|---|---|---|
+| small_sailboat | 10 | 3.3 | — (ignored) | `none` (decision 2: C_B 0.40 is outside Kwon's table) | 6 | not used |
+| motor_yacht | 14 | 4.2 | — (ignored) | `none` (decision 2: C_B 0.45 is outside Kwon's table) | 15 | not used |
+| coaster | 88 | 13.5 | `laden` | `kwon` | **10** (was 11, decision 10): Fn 0.175, C_U 0.253 | 0.75 · 88 · 13.5 · 5.5 ≈ 4 900 m³ |
+| large_ship | 225 | 32.3 | `laden` | `kwon` | **13** (was 14, decision 10): Fn 0.142, C_U 0.206 | 0.82 · 225 · 32.3 · 12.5 ≈ 74 500 m³ |
 
 - **`load_condition`** picks Kwon's C_Form row: `laden` (default) or `ballast`. It is read from
   the profile by `c_form()` and ignored for profiles without a model.
@@ -219,10 +269,19 @@ of a real vessel). `block_coefficient` is already there.
 
 **Unit tests** (`test_wind.py`):
 - BN 0 gives zero loss for every β.
-- Pinned values: C_Form, C_β and C_U at points from Kwon's tables (hand-computed in the test,
-  with the formula next to them).
-- Order of losses at the same BN: head > bow > beam > following.
-- The loss grows with BN, and is smaller for a larger ∇ (a bigger ship loses less).
+- Pinned values, hand-computed in the test with the formula next to them:
+  - **C_β (Table 2):** every sector at BN 3, 6 and 8.
+  - **C_U (Table 3):** each row at Fn 0.15.
+  - **C_Form (Table 4):** laden and ballast at BN 5 and 8 for ∇ 4 900 m³.
+- Interpolation: C_U for C_B 0.82 lies between the 0.80 and 0.85 rows (40 % of the way); at a
+  row it equals that row.
+- Head sea: the loss grows with BN, and it is smaller for a larger ∇ (a bigger ship loses
+  less). The other sectors are pinned values only: Table 2's factors cross at high BN.
+- Outside Kwon's range (decisions 8 and 9), each case returning None with the reason:
+  - C_U ≤ 0 (e.g. C_B 0.85 laden at Fn 0.15).
+  - A ballast C_B of 0.70.
+  - C_B 0.50 or 0.90.
+  - Fn 0.04 and Fn 0.31.
 - `displacement_m3()`: the coaster at its profile draft (C_B 0.75, L 88 m, B 13.5 m,
   T 5.5 m) gives ≈ 4 900 m³ (exactly 4 900.5); at a draft of 4.5 m it gives 4 009.5 m³, so a
   draft changed in the Route tab changes ∇.
@@ -271,8 +330,8 @@ Legs after the end of the forecast keep V0 and are marked, as today (rule R-WX-0
 | `routing.py` | `route()`: with weather on, `eta_hours` / `eta_text` come from the legs; adds `calm_eta_hours` and `wind_delay_min` |
 | `voyage.py` | `summarize()` uses the new ETA (candidate table and ranking stay code-only); `passage_plan()` waypoint ETAs come from the leg times instead of `dist / speed_kmh` |
 | `rule_checker.py` | R-WX-04 / R-CONT-01 read the leg times (no logic change: they already use `legs[-1]["time_utc"]`); the new rule below warns when a leg's loss was capped |
-| `rules/passage_rules.yaml` | a new rule **R-SPD-01** "Speed loss in wind (Kwon)", type `check`: **warn** when any leg's loss hit the 50 % cap (decision 5: "speed loss capped at 50 % on legs 4–6; Kwon's model is outside its range here, so the real ETA may be later"), pass otherwise, `not_modelled` for profiles without a model |
-| `chat.py` | `route_weather_answer()`: arrival from the new ETA plus one code-built sentence, "head wind on legs 3–7 costs about 25 min"; for a profile without a model, the code-built sentence "Wind effect not modelled for this vessel." (decision 2); `route_weather_tool()` returns `loss_pct`, `v_eff_kn` and `capped` per leg |
+| `rules/passage_rules.yaml` | a new rule **R-SPD-01** "Speed loss in wind (Kwon)", type `check`: **warn** when any leg's loss hit the 50 % cap (decision 5: "speed loss capped at 50 % on legs 4–6; Kwon's model is outside its range here, so the real ETA may be later"), pass otherwise, `not_modelled` for profiles without a model and when the vessel is outside Kwon's range (decisions 8 and 9: "outside Kwon's range: C_U ≤ 0 at Fn 0.15" or "Fn 0.32 is outside 0.05–0.30") |
+| `chat.py` | `route_weather_answer()`: arrival from the new ETA plus one code-built sentence, "head wind on legs 3–7 costs about 25 min"; for a profile without a model, the code-built sentence "Wind effect not modelled for this vessel." (decision 2); outside Kwon's range, "Wind effect not modelled for this vessel at this speed (outside Kwon's range)." (decisions 8 and 9); `route_weather_tool()` returns `loss_pct`, `v_eff_kn` and `capped` per leg |
 | `agents/appraisal.py`, `agents/planner.py` | nothing to change: they read `eta_hours` / `eta_text` from the route |
 | `web/index.html` | legs table: speed through the water and loss %; the route summary shows "ETA … (calm: …)" |
 
@@ -377,6 +436,26 @@ Integration (`test_routing.py`):
    `block_coefficient`), and code computes ∇ = C_B·L·B·T from the **current** draft, so it
    stays right when the user changes the draft in the Route tab. A test pins the coaster at
    ≈ 4 900 m³ (step 2).
+8. **C_U ≤ 0 means "outside Kwon's range", not 0 %:** if C_U ≤ 0 (Fn too high for that C_B),
+   `speed_loss()` returns None with a reason, not 0 % loss. It is shown like the not-modelled
+   case: the ETA stays the calm-water one, the chat says "Wind effect not modelled for this
+   vessel at this speed (outside Kwon's range).", and R-SPD-01 is `not_modelled` with the reason.
+9. **Fn outside 0.05–0.30 is also "outside Kwon's range":** the paper states Kwon's validity as
+   Froude numbers 0.05–0.30 (and C_B 0.55–0.85). Fn outside it is handled exactly like decision 8.
+10. **Profile default speeds inside Kwon's range:** coaster 10 kn (was 11), large_ship 13 kn (was
+    14), with C_B unchanged. Changed in `rules/vessel_profiles.yaml` on 2026-12-15, before step 2.
+    - **Reason:** near the edge of the range C_U is close to 0 and the loss is unrealistically
+      small. The coaster at 11 kn loses 0.9 % at BN 6 head; at 10 kn about 38 %.
+    - **Previous speeds:** the large ship at 14 kn had C_U ≤ 0 (outside the range); at 13 kn
+      C_U = 0.21.
+    - **Sanity table at the new speeds** (scratchpad, 2026-12-15), head sea:
+      - **Coaster:** 37.8 % at BN 6; from BN 7 head / bow and BN 8 beam Kwon's value is above
+        50 %, so it is capped (decision 5) and R-SPD-01 warns.
+      - **Large ship:** 5.5 % at BN 6 and 32.7 % at BN 8.
+    - **Sensitive near the edge:** the loss depends strongly on the speed there. At BN 6 head the
+      coaster goes from 0.9 % (11 kn) to 19.5 % (10.5 kn) to 37.8 % (10 kn).
+    - **The user's speed:** if the Route tab speed is changed, the same ranges apply. Above them
+      the result is "outside Kwon's range" (decisions 8 and 9).
 
 ## Possible later step (not planned yet)
 
@@ -384,3 +463,15 @@ Integration (`test_routing.py`):
 (free, no key; wave height is already fetched for rule R-WX-03). A later step could replace
 Kwon's "typical waves for this BN" with the forecast sea state, for example an added-resistance
 model that uses the wave height and the encounter angle. That would need its own plan.
+
+## Sources
+
+- **JMSE 2025 paper** (the tables used in step 2): "Application of Computational Fluid Dynamics
+  and Semi-Empirical Speed Loss Prediction for Weather Routing", Journal of Marine Science and
+  Engineering 2025, 13(1), 42, Tables 2–4 (reproduces Kwon's tables).
+  https://www.mdpi.com/2077-1312/13/1/42
+  - **Used from it:** Equations (1) and (2), Table 2 → C_β, Table 3 → C_U, Table 4 → C_Form,
+    and the validity range in Section 2.2.
+  - **Symbols:** the paper's Cμ, ΔR, C_F, Fr and B_N are our C_β, C_U, C_Form, Fn and BN.
+- **Original method:** Kwon, Y.J. (2008), "Speed Loss Due to Added Resistance in Wind and
+  Waves", The Naval Architect (RINA), March, pp. 14–16 (not freely available online).

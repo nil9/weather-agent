@@ -43,7 +43,7 @@ profiles:
     label: Coaster (small cargo ship)
     draft_m: 5.5
     air_draught_m: 28
-    speed_kn: 11
+    speed_kn: 10            # inside Kwon's speed-loss range with C_U clearly > 0 (docs/wind_resistance_plan.md, decision 10)
     wind_limit_bft: 8
     gust_limit_bft: 10
     waves_limit_m: 4.0
@@ -56,7 +56,7 @@ profiles:
     label: Large ship (tanker / bulk carrier)
     draft_m: 12.5
     air_draught_m: 50
-    speed_kn: 14
+    speed_kn: 13            # inside Kwon's speed-loss range with C_U clearly > 0 (docs/wind_resistance_plan.md, decision 10)
     wind_limit_bft: 9
     gust_limit_bft: 11
     waves_limit_m: 6.0
