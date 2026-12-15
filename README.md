@@ -46,6 +46,7 @@ python app.py
 python download_routing_data.py
 python test_routing.py
 python test_route_weather.py                 # weather along the route (offline fixture)
+python test_wind.py                          # wind/ package: apparent wind (pure functions)
 python test_voyage.py                        # rulebook, rule check, profiles, candidates, passage plan
 
 # 7. Optional: real observations instead of the dummy data (internet needed, no API key)
@@ -121,6 +122,12 @@ coloured green / yellow / red ("too rough" above Bft 6 or 1.5 m waves, adjustabl
 If the trip runs past the end of the forecast, the route is still given: the legs after the end are
 listed as "no forecast" (grey dashed on the map), in the panel and in the passage plan, and rule
 R-WX-04 warns.
+Each leg also shows the **wind relative to the boat**, computed in code (`wind/apparent_wind.py`,
+pure functions): **wind from** (where the wind comes from; real data: Open-Meteo
+`wind_direction_10m`; dummy data: the u / v wind components forecast with Holt-Winters), the angle
+**β** between the course and the wind (0° = head wind, 180° = from astern) with a label (head / bow /
+beam / quarter / tail), and the **apparent wind** the moving boat feels. Leg times, ETAs and routes
+don't change yet; the speed lost to the wind is planned (`docs/wind_resistance_plan.md`, steps 2–4).
 In the Ask tab, questions about the weather along the route are answered in code (no LLM). The first
 sentence answers the question itself: "Will there be a storm along the way?" → "No storm expected:
 strongest is Beaufort 5 (gusts Beaufort 6) at 15:39 UTC on leg 3." (storm = Beaufort 10+, gale = 8+,

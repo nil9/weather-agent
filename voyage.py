@@ -356,6 +356,8 @@ def passage_plan(from_lat, from_lon, to_lat, to_lon, kind: str, settings: dict) 
         port, port_km = rule_checker.harbour_distances(g["lat"], g["lon"])
         legs.append({**{k: g[k] for k in ("leg", "from_km", "to_km", "time_utc", "lat", "lon", "wind_bft",
                                          "gust_bft", "waves_m", "status")},
+                     # the wind relative to the boat (wind/apparent_wind.py, computed in code)
+                     **{k: g.get(k) for k in ("wind_dir_deg", "beta_deg", "v_rel_ms", "relative_wind")},
                      "min_ukc_m": round(min_depth - draft, 1), "port_of_refuge": port,
                      "port_of_refuge_nm": round(port_km / routing.KM_PER_NM, 1)})
     rc = r["rule_check"]

@@ -1,7 +1,7 @@
 # Plan: wind resistance (`wind/` package)
 
-Status: **plan approved** (with decisions 1–7 below). No code yet. Each step below is one build
-step; only the step that is asked for gets built.
+Status: **plan approved** (with decisions 1–7 below). **Step 1 built** (2026-12-15); steps 2–4
+not yet. Each step below is one build step; only the step that is asked for gets built.
 
 ## Goal
 
@@ -106,7 +106,7 @@ is existing code.
 
 ---
 
-## Step 1: `apparent_wind.py`: β and V_rel per leg
+## Step 1: `apparent_wind.py`: β and V_rel per leg ✅ built
 
 **What it computes.** For each leg, it computes the angle between the ship's heading and the
 direction the true wind comes from, and the wind the moving ship feels.
@@ -126,8 +126,8 @@ kept for a later added-resistance model.
 | Existing file | Change |
 |---|---|
 | `route_weather.py` | `Field` gets `wind_dir_deg` (point × hour); `fetch_real()` also asks Open-Meteo for `wind_direction_10m` (free, no key); `dummy_field()` fills it; `legs_split()` adds `wind_dir_deg` to each leg and calls `wind.apparent_wind.leg_wind()` |
-| `tools.py` | dummy data: `_forecast_station_hourly()` also forecasts the wind's **u / v components** (from `wind_speed_ms` and `wind_dir_deg`) with the same Holt-Winters model, then turns them back into a direction (decision 1); the forecast wind speed stays as today |
-| `tests/fixtures/route_weather_corridor.json` | the saved Open-Meteo answer has no direction: record it once more with `wind_direction_10m` (or add a second fixture) |
+| `tools.py` | dummy data: a separate function `_forecast_station_wind_uv()` forecasts the wind's **u / v components** (from `wind_speed_ms` and `wind_dir_deg`) with the same Holt-Winters model and training window as `_forecast_station_hourly()`, then turns them back into a direction (`_direction_from_uv()`, decision 1). It is separate so the agent's forecast and the daily tools don't change; the forecast wind speed stays as today |
+| `tests/fixtures/route_weather_corridor.json` | `wind_direction_10m` **added** for the same points and hours (a separate Open-Meteo request with `start_date` / `end_date`); every other value is the original recording (see the fixture's `note`) |
 | `voyage.py` | `_bearing()` may later call `wind.apparent_wind.heading_deg()` (one formula, not two) |
 | `chat.py` | `route_weather_tool()` returns `beta_deg` and `v_rel_ms` per leg (explained, never computed by the LLM) |
 | `web/index.html` | legs table: wind direction and "relative wind" (head / bow / beam / following) columns |

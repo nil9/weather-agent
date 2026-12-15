@@ -91,7 +91,9 @@ Python tools do every calculation. The local LLM only picks which tools to call 
 
 | 47 | **Plan: wind resistance** — `docs/wind_resistance_plan.md` (approved): a pure-function package `wind/` in four build steps (apparent wind β / V_rel, Kwon speed loss with ∇ = C_B·L·B·T from the current draft, leg times and ETA, time-dependent Dijkstra behind a flag); new rule R-SPD-01; no code yet | 📝 Planned |
 
-*Last updated: end of step 47 (plan only).*
+| 48 | **Wind resistance step 1: apparent wind per leg** — new package `wind/` (pure functions, no project imports): `wind/apparent_wind.py` (`heading_deg`, `beta_deg` = true-wind angle to the bow, 0 = head wind, `v_rel` = apparent wind by vector sum, `relative_label` head / bow / beam / quarter / tail, `leg_wind`); the weather field gets the wind direction (where it comes FROM): real data `wind_direction_10m` from Open-Meteo (an old cache answer without it is fetched again), dummy data from the u / v components forecast with Holt-Winters (`tools._forecast_station_wind_uv`); every leg gets `wind_dir_deg`, `heading_deg`, `beta_deg`, `v_rel_ms`, `relative_wind` (shown in the Route tab, passage plan and chat Details tables; returned by the chat tool, explained, never computed by the LLM); leg times, ETAs and routes unchanged; `test_wind.py` | ✅ Done |
+
+*Last updated: end of step 48.*
 
 `experiments.py` doesn't change the diagrams. It imports `agent.py`, swaps the task, the system prompt
 or entries in `agent.TOOL_FUNCTIONS`, and redirects `write_report` to `reports/experiment_<scenario>.md`.
@@ -126,6 +128,7 @@ flowchart LR
     app["app.py<br/>FastAPI, 127.0.0.1:8000"]
     chat["chat.py<br/>topic gate + read-only<br/>tool loop + answer checks"]
     routing["routing.py<br/>0.5 km water grid, A*,<br/>depth + zone rules,<br/>km / nm / ETA / min depth<br/>(code only, no LLM)"]
+    windpkg["wind/apparent_wind.py<br/>heading, β, apparent wind per leg<br/>(pure functions)"]
     land[("data/land_kiel_bay.geojson<br/>Natural Earth land")]
     emodnet(["EMODnet Bathymetry WCS<br/>DTM, CC BY 4.0"])
     overpass(["OpenStreetMap Overpass<br/>restricted areas, ODbL"])
@@ -193,6 +196,7 @@ flowchart LR
     rulebook -->|"rules, profiles (read only)"| checker
     routedata -->|"bridge lines (read only)"| checker
     checker -->|"zones, depth, distances"| routing
+    routing -->|"legs (route_weather.legs_split)"| windpkg
     voyage --> checker
     voyage -->|"route(...) per candidate"| routing
     app -->|"GET /api/route (+ rule_check)<br/>/api/route_candidates (streamed)<br/>/api/passage_plan(.gpx)"| voyage
@@ -219,7 +223,7 @@ flowchart LR
     classDef done fill:#d4edda,stroke:#28a745,color:#155724
     classDef todo fill:#f1f3f5,stroke:#adb5bd,color:#495057,stroke-dasharray: 5 5
     classDef switchnode fill:#fff3cd,stroke:#d39e00,color:#664d03
-    class gen,data,tools,agent,llm,app,web,chat,compare,real,realdata,omcache,brightsky,openmeteo,outdummy,outreal,routing,land,emodnet,overpass,dlroute,routedata,rulebook,checker,voyage,orch,appr,plann,achk,expl,acmp,traces done
+    class gen,data,tools,agent,llm,app,web,chat,compare,real,realdata,omcache,brightsky,openmeteo,outdummy,outreal,routing,land,emodnet,overpass,dlroute,routedata,rulebook,checker,voyage,orch,appr,plann,achk,expl,acmp,traces,windpkg done
     class dsswitch switchnode
 ```
 

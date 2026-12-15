@@ -231,6 +231,11 @@ check("... weather, min UKC and a port of refuge per leg",
       all({"wind_bft", "min_ukc_m", "port_of_refuge"} <= set(g) and g["port_of_refuge"] in rule_checker.HARBOURS
           for g in plan["legs"]) and min(g["min_ukc_m"] for g in plan["legs"]) >= plan["min_ukc_m"] - 0.05)
 check(f"... the rule-check summary ({plan['rule_summary']['counts']})", "counts" in plan["rule_summary"])
+with_wx = [g for g in plan["legs"] if g["status"] != "none"]
+check(f"... the wind relative to the boat per leg (e.g. leg 1: from {with_wx[0]['wind_dir_deg']}°, "
+      f"{with_wx[0]['relative_wind']}, β {with_wx[0]['beta_deg']}°, apparent {with_wx[0]['v_rel_ms']} m/s)",
+      with_wx and all(all(g.get(k) is not None for k in ("wind_dir_deg", "beta_deg", "v_rel_ms", "relative_wind"))
+                      for g in with_wx))
 import xml.etree.ElementTree as ET
 doc = voyage.gpx(plan)
 root = ET.fromstring(doc)

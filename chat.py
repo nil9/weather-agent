@@ -661,7 +661,8 @@ def route_weather_answer(info: dict, question: str = "") -> str:
 
 def route_legs_table(info: dict) -> list[dict]:
     """The legs for the Details table on the page (time, place, wind, gusts, waves, status)."""
-    return [{k: g.get(k) for k in ("leg", "time_utc", "lat", "lon", "wind_bft", "gust_bft", "waves_m", "status")}
+    return [{k: g.get(k) for k in ("leg", "time_utc", "lat", "lon", "wind_bft", "gust_bft", "waves_m", "status",
+                                   "wind_dir_deg", "beta_deg", "v_rel_ms", "relative_wind")}
             for g in info["legs"]]
 
 
@@ -858,8 +859,9 @@ def route_weather_tool(route: dict, departure: str | None = None):
                              else "show", **({"departure": departure} if departure else {})})
         w = r["weather"]
         return {"departure_utc": w["departure_utc"], "speed_knots": r["speed_kn"], "variant": w["variant"],
-                "legs": [{k: g[k] for k in ("leg", "from_km", "to_km", "time_utc", "lat", "lon", "wind_ms", "wind_bft",
-                                            "gust_ms", "gust_bft", "waves_m", "status")} for g in w["legs"]],
+                "legs": [{k: g.get(k) for k in ("leg", "from_km", "to_km", "time_utc", "lat", "lon", "wind_ms", "wind_bft",
+                                                "gust_ms", "gust_bft", "waves_m", "status", "wind_dir_deg",
+                                                "beta_deg", "v_rel_ms", "relative_wind")} for g in w["legs"]],
                 "worst": w["worst"], "rough_legs": w["rough_legs"], "limits": w["limits"],
                 "no_forecast_legs": [{k: g[k] for k in ("leg", "time_utc", "lat", "lon")}
                                      for g in w.get("no_forecast_legs") or []],
@@ -872,7 +874,11 @@ ROUTE_WEATHER_SPEC = tools._spec(
     ROUTE_WEATHER_TOOL,
     "Weather along the planned route: for each leg the time the boat passes it and the forecast "
     "for that place and hour (wind in Beaufort, gusts, waves), the strongest leg and the legs above "
-    "the limits. Use it for every question about the weather or conditions along the route.")
+    "the limits. Per leg also the wind relative to the boat, computed in code: wind_dir_deg (where "
+    "the wind comes from), beta_deg (true-wind angle to the bow: 0 = head wind, 180 = from astern), "
+    "v_rel_ms (apparent wind the moving boat feels) and relative_wind (head / bow / beam / quarter / "
+    "tail). Explain these values; never compute them. Use it for every question about the weather "
+    "or conditions along the route.")
 
 
 def why_route_answer(facts: dict) -> str:

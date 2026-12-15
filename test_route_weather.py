@@ -13,8 +13,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+import dataclasses
+
 import real_data
 import route_weather as rw
+from wind import apparent_wind as aw
 import clock
 import routing
 import tools
@@ -44,6 +47,9 @@ check(f"one entry per point: {FIELD.wind_ms.shape} (points x hours)",
       FIELD.wind_ms.shape == (len(FIX["points"]), len(FIX["forecast"][0]["hourly"]["time"])))
 check("gusts and waves present (real)", FIELD.gust_ms is not None and FIELD.waves_m is not None)
 check("hourly UTC times", str(FIELD.times.tz) == "UTC" and (FIELD.times[1] - FIELD.times[0]) == pd.Timedelta(hours=1))
+check(f"wind direction present (real), where the wind comes from: {FIELD.wind_dir_deg.shape}, all in [0, 360)",
+      FIELD.wind_dir_deg is not None and FIELD.wind_dir_deg.shape == FIELD.wind_ms.shape
+      and ((FIELD.wind_dir_deg >= 0) & (FIELD.wind_dir_deg < 360)).all())
 
 # --- 2. Legs: passing times, lookup, Beaufort ---------------------------------------------
 print("\n=== legs ===")
@@ -71,6 +77,35 @@ check("the leg's values come from the nearest point and hour",
 check(f"worst leg: Bft {r['weather']['worst']['wind_bft']}, waves {r['weather']['worst']['waves_m']} m "
       f"({r['weather']['worst']['status']})", r["weather"]["worst"] in legs)
 
+print("\n=== wind relative to the boat per leg (wind resistance step 1) ===")
+NEW = ("wind_dir_deg", "heading_deg", "beta_deg", "v_rel_ms", "relative_wind")
+check("every leg has wind_dir_deg, beta_deg, v_rel_ms and relative_wind", all(all(g[k] is not None for k in NEW) for g in legs))
+check("the leg's direction comes from the same point and hour as its wind",
+      legs[0]["wind_dir_deg"] == round(float(FIELD.wind_dir_deg[idx, h])) % 360)
+boat_ms = r["speed_kn"] * aw.KN_TO_MS
+wrong = [g["leg"] for g in legs
+         if g["heading_deg"] != round(aw.heading_deg(*g["coords"][0], *g["coords"][-1]))
+         or g["beta_deg"] != round(aw.beta_deg(aw.heading_deg(*g["coords"][0], *g["coords"][-1]), g["wind_dir_deg"]))
+         or g["v_rel_ms"] != round(aw.v_rel(boat_ms, aw.heading_deg(*g["coords"][0], *g["coords"][-1]),
+                                            g["wind_ms"], g["wind_dir_deg"])[0], 1)
+         or g["relative_wind"] != aw.relative_label(aw.beta_deg(aw.heading_deg(*g["coords"][0], *g["coords"][-1]),
+                                                                g["wind_dir_deg"]))]
+check("β, V_rel and the label are what wind/apparent_wind.py computes (heading, boat speed in m/s)", not wrong, wrong)
+# Only fields are added: without a direction the legs, the route and its ETA are the same.
+no_dir = dataclasses.replace(FIELD, wind_dir_deg=None)
+rw.get_field = lambda points: no_dir
+try:
+    r0 = routing.route(*A, *B, weather="show", departure=DEPARTURE)
+finally:
+    rw.get_field = original_get
+strip = lambda gs: [{k: v for k, v in g.items() if k not in NEW} for g in gs]          # noqa: E731
+check("without a direction: the same legs apart from the new fields (times, weather, statuses)",
+      strip(r0["weather"]["legs"]) == strip(legs))
+check("... the same path, distance and ETA (this step doesn't change routes or ETAs)",
+      r0["path"] == r["path"] and r0["distance_km"] == r["distance_km"] and r0["eta_hours"] == r["eta_hours"])
+check("... and the new fields are None there (no direction known)",
+      all(g["beta_deg"] is None and g["v_rel_ms"] is None and g["relative_wind"] is None for g in r0["weather"]["legs"]))
+
 print("\n=== status at the limits (wind > Bft 6, waves > 1.5 m = too rough) ===")
 for args, expected in [((4, 0.9), "green"), ((5, None), "yellow"), ((4, 1.0), "yellow"), ((6, 1.5), "yellow"),
                        ((7, None), "red"), ((4, 1.6), "red"), ((5, 0.5, 4), "red")]:
@@ -86,6 +121,25 @@ finally:
     tools.DATA_SOURCE = saved
 check("dummy: wind from the dummy forecast, no gusts or waves",
       d.gust_ms is None and d.waves_m is None and np.isfinite(d.wind_ms).all() and "wind only" in d.note)
+check(f"dummy: a direction for every point and hour, in [0, 360), no NaN ({d.wind_dir_deg.shape})",
+      d.wind_dir_deg is not None and d.wind_dir_deg.shape == d.wind_ms.shape and np.isfinite(d.wind_dir_deg).all()
+      and ((d.wind_dir_deg >= 0) & (d.wind_dir_deg < 360)).all())
+tools.DATA_SOURCE = "dummy"
+try:
+    run = tools._load_forecast_json()
+    station = next(s["id"] for s in run["stations"] if s["status"] == "OK")
+    at = tools._station_coords()[station]
+    on = rw.dummy_field([(at["lat"], at["lon"])])
+    own = tools._forecast_station_wind_uv(station, len(run["forecast"]["daily"]))["wind_dir_deg"].to_numpy()
+finally:
+    tools.DATA_SOURCE = saved
+check(f"dummy: on top of station {station} (weight 1) the direction is that station's u / v forecast",
+      np.allclose(on.wind_dir_deg[0], own))
+check("u / v -> direction: wind from 270° (moving east, u = +10) and from 0° (moving south, v = -10)",
+      float(tools._direction_from_uv(10, 0)) == 270.0 and float(tools._direction_from_uv(0, -10)) == 0.0)
+check("u / v -> direction round trip for every 15°",
+      all(abs(float(tools._direction_from_uv(-10 * math.sin(math.radians(t)), -10 * math.cos(math.radians(t)))) - t) < 1e-9
+          for t in range(0, 360, 15)))
 check("dummy: the waves rule is skipped", rw.status(5, None) == "yellow" and rw.status(4, None) == "green")
 
 # --- 4. A rough leg changes the weather-aware route --------------------------------------
@@ -171,6 +225,26 @@ try:
     check(f"one batched request per API for {len(pts)} points ({http.calls} requests)", http.calls == 2)
     again = rw.fetch_real(pts, now=now + pd.Timedelta(minutes=30))
     check("cached: no second request within 60 min", http.calls == 2 and np.allclose(first.wind_ms, again.wind_ms))
+    check("the cached field has the direction", again.wind_dir_deg is not None)
+    # An answer cached before the direction was fetched counts as stale: fetched again.
+    path = rw._cache_path([(round(a, 2), round(b, 2)) for a, b in pts])
+    old = json.loads(path.read_text(encoding="utf-8"))
+    for f in old["forecast"]:
+        f["hourly"].pop("wind_direction_10m", None)
+    path.write_text(json.dumps(old), encoding="utf-8")
+    refreshed = rw.fetch_real(pts, now=now + pd.Timedelta(minutes=31))
+    check("an old cached answer without direction is fetched again (not used as it is)",
+          http.calls == 4 and refreshed.wind_dir_deg is not None)
+    path.write_text(json.dumps(old), encoding="utf-8")
+
+    def failing(url, params, timeout):
+        raise OSError("network down")
+    real_data.http_get = failing
+    fallback = rw.fetch_real(pts, now=now + pd.Timedelta(minutes=32))
+    fb_legs, _ = rw.legs_split(r["path"], DEPARTURE, 6, fallback)
+    check("... and if that refresh fails: the old answer, direction None, legs without β / V_rel",
+          fallback.wind_dir_deg is None and "refresh failed" in (fallback.note or "")
+          and all(g["beta_deg"] is None and g["v_rel_ms"] is None for g in fb_legs) and fb_legs)
 finally:
     tools.DATA_DIR, real_data.http_get = saved_dir, saved_http
     shutil.rmtree(tmp)

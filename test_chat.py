@@ -956,6 +956,15 @@ def test_code(cases) -> int:
     log_path.write_text(before, encoding="utf-8")            # the test leaves no entry behind
     check("page: a response that isn't JSON gives a readable message (readJson), the chat uses it",
           "async function readJson(r)" in PAGE and "can't read" in PAGE and "await r.json()" not in PAGE)
+    # Wind relative to the boat (wind resistance step 1): computed in code, returned by the tool
+    rw_info = json.loads(chat.route_weather_tool(ROUTE)())
+    check("route_weather_tool: every leg has wind_dir_deg, beta_deg, v_rel_ms and relative_wind (computed in code)",
+          rw_info["legs"] and all(all(k in g and g[k] is not None for k in ("wind_dir_deg", "beta_deg", "v_rel_ms",
+                                                                              "relative_wind")) for g in rw_info["legs"]))
+    check("the Details table (route_legs_table) has them too",
+          all({"wind_dir_deg", "beta_deg", "v_rel_ms", "relative_wind"} <= set(g) for g in chat.route_legs_table(rw_info)))
+    check("page: the three leg tables show Wind from, Relative wind and Apparent wind",
+          PAGE.count('"Wind from", "Relative wind", "Apparent wind"') == 3 and "function relativeWind(g)" in PAGE)
     check("repeated sentences removed, line breaks kept",
           chat.without_repeats("A. B.\n- R-1 x.\nA. C. Not for navigation. Not for navigation.")
           == "A. B.\n- R-1 x.\nC. Not for navigation.")

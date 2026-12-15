@@ -2,14 +2,18 @@
 
   - Legs: the route is cut into legs of LEG_KM; each leg's passing time is
     departure + (distance from the start to the leg's middle) / speed.
-  - Weather field: hourly wind, gusts and waves at a set of points.
-      real data:  Open-Meteo Forecast (wind, gusts) + Open-Meteo Marine (waves), ONE batched
+  - Weather field: hourly wind (speed and direction), gusts and waves at a set of points.
+      real data:  Open-Meteo Forecast (wind, direction, gusts) + Open-Meteo Marine (waves), ONE batched
                   request per API for all points, cached 60 min in data/real/route_weather/
       dummy data: the dummy forecast reused: hourly Holt-Winters wind of the OK stations,
-                  inverse-distance weighted to each point (tools._idw_weights). No gusts, no
-                  waves in the dummy data ("dummy data: wind only").
+                  inverse-distance weighted to each point (tools._idw_weights); the direction
+                  from the u / v wind components (tools._forecast_station_wind_uv), weighted
+                  the same way. No gusts, no waves in the dummy data ("dummy data: wind only").
   - Each leg takes the nearest field point and the forecast hour of its passing time.
   - Status per leg: green / yellow / red ("too rough") from fixed, configurable limits.
+  - Wind relative to the boat per leg (wind/apparent_wind.py, pure): heading, β (true-wind angle
+    to the bow, 0 = head wind) and the apparent wind V_rel. Added fields only: leg times and
+    routes don't change (wind resistance step 1).
 """
 import hashlib
 import json
@@ -23,6 +27,7 @@ import pandas as pd
 import clock
 import real_data
 import tools
+from wind import apparent_wind
 
 FORECAST_URL = real_data.OPENMETEO_URL
 MARINE_URL = os.environ.get("OPENMETEO_MARINE_URL", "https://marine-api.open-meteo.com/v1/marine")
@@ -54,6 +59,7 @@ class Field:
     waves_m: np.ndarray | None
     source: str
     note: str | None = None
+    wind_dir_deg: np.ndarray | None = None  # where the wind comes FROM; None = not known
 
     def nearest(self, lat, lon) -> np.ndarray:
         """Index of the nearest field point (in km) for each (lat, lon)."""
@@ -101,12 +107,15 @@ def fetch_real(points: list[tuple[float, float]], now: pd.Timestamp | None = Non
     path = _cache_path(points)
     cached = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
     note = None
-    if cached is None or now - pd.Timestamp(cached["fetched_at"]) >= pd.Timedelta(minutes=CACHE_MIN):
+    # An answer cached before the wind direction was fetched counts as stale (the cache key is
+    # only the point list), so it is fetched again.
+    no_direction = cached is not None and "wind_direction_10m" not in cached["forecast"][0]["hourly"]
+    if cached is None or no_direction or now - pd.Timestamp(cached["fetched_at"]) >= pd.Timedelta(minutes=CACHE_MIN):
         lats = ",".join(f"{a:.2f}" for a, _ in points)
         lons = ",".join(f"{b:.2f}" for _, b in points)
         try:
             wind = real_data.http_get(FORECAST_URL, {
-                "latitude": lats, "longitude": lons, "hourly": "wind_speed_10m,wind_gusts_10m",
+                "latitude": lats, "longitude": lons, "hourly": "wind_speed_10m,wind_gusts_10m,wind_direction_10m",
                 "wind_speed_unit": "ms", "timezone": "UTC", "forecast_days": 4}, real_data.REQUEST_TIMEOUT_S)
             marine = real_data.http_get(MARINE_URL, {
                 "latitude": lats, "longitude": lons, "hourly": "wave_height",
@@ -137,9 +146,11 @@ def field_from_answers(points, forecast: list, marine: list, note: str | None = 
         return np.array(rows)
 
     waves = stack(marine, "wave_height") if marine else None
+    # Older answers (cache, fallback) have no direction: then the legs show none.
+    direction = stack(forecast, "wind_direction_10m") if "wind_direction_10m" in forecast[0]["hourly"] else None
     return Field(lat=np.array([p[0] for p in points], dtype=float), lon=np.array([p[1] for p in points], dtype=float),
                  times=times, wind_ms=stack(forecast, "wind_speed_10m"), gust_ms=stack(forecast, "wind_gusts_10m"),
-                 waves_m=waves, source=SOURCE["real"], note=note)
+                 waves_m=waves, source=SOURCE["real"], note=note, wind_dir_deg=direction)
 
 
 def dummy_field(points: list[tuple[float, float]]) -> Field:
@@ -149,15 +160,21 @@ def dummy_field(points: list[tuple[float, float]]) -> Field:
     ok = [s["id"] for s in run["stations"] if s["status"] == "OK"]
     days = len(run["forecast"]["daily"])
     hourly = {s: tools._forecast_station_hourly(s, days)["wind_speed_ms"] for s in ok}
+    uv = {s: tools._forecast_station_wind_uv(s, days) for s in ok}
     times = pd.DatetimeIndex(hourly[ok[0]].index)
     times = times.tz_localize("UTC") if times.tz is None else times.tz_convert("UTC")
-    wind = []
+    wind, direction = [], []
     for lat, lon in points:
         w = tools._idw_weights(ok, lat, lon)
         wind.append(sum(w[s] * hourly[s].to_numpy() for s in ok))
+        # The direction from the weighted u / v components (a vector mean, not a mean of angles).
+        u = sum(w[s] * uv[s]["u_ms"].to_numpy() for s in ok)
+        v = sum(w[s] * uv[s]["v_ms"].to_numpy() for s in ok)
+        direction.append(tools._direction_from_uv(u, v))
     return Field(lat=np.array([p[0] for p in points], dtype=float), lon=np.array([p[1] for p in points], dtype=float),
                  times=times, wind_ms=np.array(wind), gust_ms=None, waves_m=None,
-                 source=SOURCE["dummy"], note="dummy data: wind only (no gusts or waves)")
+                 source=SOURCE["dummy"], note="dummy data: wind only (no gusts or waves)",
+                 wind_dir_deg=np.array(direction))
 
 
 def get_field(points: list[tuple[float, float]]) -> Field:
@@ -182,6 +199,11 @@ def corridor_points(path: list[list[float]], ends: list[list[float]]) -> list[tu
 # ---------------------------------------------------------------------------
 # Legs
 # ---------------------------------------------------------------------------
+
+# Legs without weather (after the end of the forecast): no wind relative to the boat either.
+NO_RELATIVE_WIND = {"wind_dir_deg": None, "heading_deg": None, "beta_deg": None, "v_rel_ms": None,
+                    "relative_wind": None}
+
 
 def status(bft: int, waves: float | None, wind_limit_bft: int = ROUGH_WIND_BFT,
            waves_limit_m: float = ROUGH_WAVES_M) -> str:
@@ -258,12 +280,14 @@ def legs_split(path: list[list[float]], departure: pd.Timestamp, speed_kn: float
         if not inside[k]:
             beyond.append({**base, "wind_ms": None, "wind_bft": None, "gust_ms": None, "gust_bft": None,
                            "waves_m": None, "status": "none", "forecast_hour_utc": None,
-                           "coords": coords_between(a, b)})
+                           "coords": coords_between(a, b), **NO_RELATIVE_WIND})
             continue
         h = hours[len(legs)]
         wind = float(field.wind_ms[i, h])
         gust = None if field.gust_ms is None or np.isnan(field.gust_ms[i, h]) else float(field.gust_ms[i, h])
         waves = None if field.waves_m is None or np.isnan(field.waves_m[i, h]) else float(field.waves_m[i, h])
+        direction = (None if field.wind_dir_deg is None or np.isnan(field.wind_dir_deg[i, h])
+                     else round(float(field.wind_dir_deg[i, h])) % 360)
         bft = tools._beaufort(wind)
         legs.append({
             **base, "wind_ms": round(wind, 1), "wind_bft": bft,
@@ -273,8 +297,10 @@ def legs_split(path: list[list[float]], departure: pd.Timestamp, speed_kn: float
             "status": status(bft, waves, wind_limit_bft, waves_limit_m),
             "forecast_hour_utc": field.times[h].strftime("%Y-%m-%dT%H:%MZ"),
             "coords": coords_between(a, b),
+            "wind_dir_deg": direction,
         })
-    return legs, beyond
+    # The wind relative to the boat (heading, β, apparent wind): added fields only (pure, in code).
+    return apparent_wind.leg_wind(legs, speed_kn * apparent_wind.KN_TO_MS), beyond
 
 
 def summarize(legs: list[dict]) -> dict:

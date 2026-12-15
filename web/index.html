@@ -890,15 +890,24 @@ function describeTool(t) {
 }
 
 // The legs of a route-weather answer as a small table (text only, built from numbers).
+// Wind relative to the boat (computed in code, wind/apparent_wind.py): the page only shows it.
+const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+function compass(deg) { return COMPASS[Math.round(deg / 45) % 8]; }
+function windFrom(g) { return g.wind_dir_deg === null || g.wind_dir_deg === undefined ? "–" : `${compass(g.wind_dir_deg)} ${g.wind_dir_deg}°`; }
+function relativeWind(g) { return g.beta_deg === null || g.beta_deg === undefined ? "–" : `${g.relative_wind}, β ${g.beta_deg}°`; }
+function apparentWind(g) { return g.v_rel_ms === null || g.v_rel_ms === undefined ? "–" : `${g.v_rel_ms} m/s`; }
+
 function legsTable(legs) {
   const table = el("table");
   const head = el("tr");
-  ["Leg", "Time UTC", "Position", "Wind", "Gusts", "Waves", "Status"].forEach(h => head.append(el("th", null, h)));
+  ["Leg", "Time UTC", "Position", "Wind", "Gusts", "Waves", "Wind from", "Relative wind", "Apparent wind", "Status"]
+    .forEach(h => head.append(el("th", null, h)));
   table.append(head);
   legs.forEach(g => {
     const row = el("tr");
     [g.leg, g.time_utc.slice(11, 16), `${g.lat.toFixed(2)}° N ${g.lon.toFixed(2)}° E`, `Bft ${g.wind_bft}`,
      g.gust_bft === null ? "–" : `Bft ${g.gust_bft}`, g.waves_m === null ? "–" : `${g.waves_m} m`,
+     windFrom(g), relativeWind(g), apparentWind(g),
      { green: "ok", yellow: "caution", red: "too rough" }[g.status] || g.status]
       .forEach(v => row.append(el("td", null, String(v))));
     table.append(row);
@@ -1520,13 +1529,15 @@ async function loadPlan() {
     if (plan.legs.length) {
       const lt = el("table", "legs");
       const lh = el("tr");
-      ["Leg", "Time UTC", "Wind", "Gusts", "Waves", "Min UKC", "Port of refuge"].forEach(h => lh.append(el("th", null, h)));
+      ["Leg", "Time UTC", "Wind", "Gusts", "Waves", "Wind from", "Relative wind", "Apparent wind", "Min UKC", "Port of refuge"]
+        .forEach(h => lh.append(el("th", null, h)));
       lt.append(lh);
       plan.legs.forEach(g => {
         const tr = el("tr");
         [g.leg, g.time_utc.slice(11, 16), g.status === "none" ? "no forecast" : `Bft ${g.wind_bft}`,
          g.gust_bft === null ? "–" : `Bft ${g.gust_bft}`,
-         g.waves_m === null ? "–" : `${g.waves_m} m`, `${g.min_ukc_m} m`, `${g.port_of_refuge} (${g.port_of_refuge_nm} nm)`]
+         g.waves_m === null ? "–" : `${g.waves_m} m`, windFrom(g), relativeWind(g), apparentWind(g),
+         `${g.min_ukc_m} m`, `${g.port_of_refuge} (${g.port_of_refuge_nm} nm)`]
           .forEach(v => tr.append(el("td", null, String(v))));
         lt.append(tr);
       });
@@ -1716,7 +1727,7 @@ function showLegs() {
   }
   const table = el("table", "why legs");
   const head = el("tr");
-  ["Time", "Place", "Wind", "Waves", ""].forEach(h => head.append(el("th", null, h)));
+  ["Time", "Place", "Wind", "Waves", "Wind from", "Relative wind", "Apparent wind", ""].forEach(h => head.append(el("th", null, h)));
   table.append(head);
   w.legs.forEach(g => {
     const tr = el("tr");
@@ -1724,16 +1735,20 @@ function showLegs() {
               el("td", null, `km ${g.from_km}–${g.to_km}`),
               el("td", null, `Bft ${g.wind_bft}` + (g.gust_ms !== null ? ` (gusts ${g.gust_ms})` : "")),
               el("td", null, g.waves_m === null ? "–" : `${g.waves_m} m`),
+              el("td", null, windFrom(g)), el("td", null, relativeWind(g)), el("td", null, apparentWind(g)),
               el("td", "st " + g.status, STATUS_TEXT[g.status]));
     table.append(tr);
   });
   beyond.forEach(g => {
     const tr = el("tr");
     tr.append(el("td", null, hhmm(g.time_utc)), el("td", null, `km ${g.from_km}–${g.to_km}`),
-              el("td", null, "–"), el("td", null, "–"), el("td", "st none", STATUS_TEXT.none));
+              el("td", null, "–"), el("td", null, "–"), el("td", null, "–"), el("td", null, "–"), el("td", null, "–"),
+              el("td", "st none", STATUS_TEXT.none));
     table.append(tr);
   });
   box.append(table);
+  box.append(el("div", "meta", "Wind from: where the wind comes from. Relative wind: the angle β between " +
+    "the course and the wind (0° = head wind, 180° = from astern). Apparent wind: what the moving boat feels."));
   box.append(el("div", "meta", `Departure ${new Date(w.departure_utc).toLocaleString("en-GB")} (your local time). ` +
     `Weather: ${w.source}.` + (w.note ? ` Note: ${w.note}.` : "")));
 }
