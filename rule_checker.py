@@ -328,14 +328,71 @@ def check_route(result: dict, air_draught_m: float = DEFAULT_AIR_DRAUGHT_M,
             rows.append(_row(r, "warn" if edge_km < p["warn_within_km"] else "pass",
                              f"{edge_km:.1f} km from the routing-area edge",
                              f"≥ {p['warn_within_km']:g} km (a better route may leave the area)"))
+        elif rid == "R-SPD-01":
+            rows.append(_speed_loss_row(r, result))
         else:
             rows.append(_row(r, "not_modelled", detail="no check implemented"))
     rows.sort(key=lambda row: STATUS_ORDER[row["status"]])
     counts = {st: sum(row["status"] == st for row in rows) for st in STATUSES}
+    note = "Rules from docs/Ship_Voyage_Planning.pdf, checked in code. " + routing.NOT_FOR_NAVIGATION
+    tnote = timing_note(result)
     return {"rows": rows, "counts": counts,
             "blocking": [row["id"] for row in rows if row["status"] == "fail"],
             "warnings": [row["id"] for row in rows if row["status"] == "warn"],
-            "note": "Rules from docs/Ship_Voyage_Planning.pdf, checked in code. " + routing.NOT_FOR_NAVIGATION}
+            "timing_note": tnote, "note": (tnote + " " + note) if tnote else note}
+
+
+def _leg_ranges(numbers: list[int]) -> str:
+    """[4, 5, 6, 9] -> "4–6, 9"."""
+    out, start = [], None
+    for k, n in enumerate(numbers):
+        if start is None:
+            start = n
+        if k + 1 == len(numbers) or numbers[k + 1] != n + 1:
+            out.append(f"{start}–{n}" if n != start else f"{n}")
+            start = None
+    return ", ".join(out)
+
+
+def _speed_loss_row(r: dict, result: dict) -> dict:
+    """R-SPD-01 from the legs' estimated speed loss (wind/speed_loss.py, timed by wind/eta.py)."""
+    w = result.get("weather")
+    legs = (w or {}).get("legs") or []
+    if not w:
+        return _row(r, "not_modelled", detail="weather along the route is off")
+    if not legs:
+        return _row(r, "not_modelled", detail="no leg inside the forecast (see R-WX-04)")
+    statuses = {g.get("loss_status") for g in legs}
+    if "not_modelled" in statuses:
+        return _row(r, "not_modelled", detail=next(g["loss_label"] for g in legs if g.get("loss_status") == "not_modelled"))
+    estimated = [g for g in legs if g.get("loss_status") == "estimated"]
+    if not estimated:
+        out = next((g for g in legs if g.get("loss_status") == "outside_range"), legs[0])
+        return _row(r, "not_modelled", detail=out.get("loss_label") or "no estimate")
+    capped = [g["leg"] for g in estimated if g.get("capped")]
+    if capped:
+        legs_txt = _leg_ranges(capped)
+        return _row(r, "warn", f"estimated speed loss capped at 50 % on leg{'s' if len(capped) > 1 else ''} {legs_txt}; "
+                               "Kwon's model is outside its range here, so the real ETA may be later",
+                    "loss below the 50 % cap")
+    top = max(estimated, key=lambda g: g["loss_pct"])
+    delay = result.get("wind_delay_min")
+    return _row(r, "pass", f"estimated speed loss up to {top['loss_pct']:g} % (Kwon, leg {top['leg']})"
+                           + (f", estimated wind delay about {delay:.0f} min" if delay is not None else ""),
+                "loss below the 50 % cap")
+
+
+def timing_note(result: dict) -> str | None:
+    """A code-built note when the wind-adjusted timing puts more legs in rough weather than the
+    calm-speed timing the route choice used (wind plan step 3; step 4 will route on time)."""
+    w = result.get("weather") or {}
+    if w.get("calm_rough_count") is None or result.get("eta_basis") != "estimated":
+        return None
+    extra = (w.get("rough_count") or 0) - w["calm_rough_count"]
+    if extra <= 0:
+        return None
+    return (f"With wind-adjusted timing, {extra} leg{'s' if extra > 1 else ''} reach rough weather that the route "
+            "choice did not see; time-dependent routing (step 4) will handle this.")
 
 
 # ---------------------------------------------------------------------------

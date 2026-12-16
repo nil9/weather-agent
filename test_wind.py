@@ -8,13 +8,18 @@ Fn = V/√(gL), Table 2 (C_β), Table 3 (C_U), Table 4 (C_Form). The pinned valu
 from those tables (the formula is next to each), and the profile results come from the sanity
 table of decision 10.
 
+Step 3: the wind-adjusted ETA (wind/eta.py): legs walked in order, weather looked up at each
+leg's start time, time = length / V_eff; calm speed where there is no estimate.
+
 Run:  python test_wind.py
 """
 import math
 import sys
 
 from wind import apparent_wind as aw
+from wind import eta
 from wind import speed_loss as sl
+from datetime import datetime, timedelta, timezone
 
 failures = 0
 
@@ -201,6 +206,96 @@ try:
           r["model"] == "fake" and calls == [(6, HEAD, 10, 5.5, {"speed_loss_model": "fake"})], (r, calls))
 finally:
     del sl.MODELS["fake"]
+
+# --- Step 3: eta.py ----------------------------------------------------------------------------
+print("\n=== eta.py: leg times and the wind-adjusted ETA (coaster 10 kn, legs due east) ===")
+DEP = datetime(2026, 12, 16, 9, 0, tzinfo=timezone.utc)
+KM_PER_DEG_LON = 111.32 * math.cos(math.radians(54.4))
+
+
+def east_legs(n=10, km=3.0):
+    """n legs of `km` due east along 54.4° N (heading 90°)."""
+    out = []
+    for k in range(n):
+        a, b = k * km, (k + 1) * km
+        lon_a, lon_b = 10.5 + a / KM_PER_DEG_LON, 10.5 + b / KM_PER_DEG_LON
+        out.append({"leg": k + 1, "from_km": a, "to_km": b, "coords": [[54.4, lon_a], [54.4, lon_b]],
+                    "lat": 54.4, "lon": (lon_a + lon_b) / 2})
+    return out
+
+
+def steady(bn, wind_from):
+    return lambda lat, lon, when: {"wind_ms": 2.0 * bn, "wind_dir_deg": wind_from, "bn": bn}
+
+
+LEGS = east_legs()
+CALM_H = 30.0 / (10 * 1.852)
+calm = eta.leg_times(LEGS, DEP, 10, 5.5, COASTER, steady(0, 90))
+check(f"calm (BN 0): ETA = calm ETA exactly ({calm['eta_hours']} h = 30 km / 18.52 km/h)",
+      calm["eta_hours"] == calm["calm_eta_hours"] and close(calm["calm_eta_hours"], CALM_H, 1e-12)
+      and calm["wind_delay_min"] == 0.0 and calm["basis"] == "estimated")
+none = eta.leg_times(LEGS, DEP, 6, 2.0, {"speed_loss_model": "none"}, steady(6, 90))
+check("model none (sailboat): constant-speed times, ETA = calm, wind delay None (not 0), every leg calm_speed",
+      none["eta_hours"] == none["calm_eta_hours"] and none["wind_delay_min"] is None and none["basis"] == "calm"
+      and all(g["timing"] == "calm_speed" and close(g["start_h"], g["from_km"] / (6 * 1.852), 1e-12) for g in none["legs"])
+      and none["reason"] == "Wind effect not modelled for this vessel.")
+out = eta.leg_times(LEGS, DEP, 14, 12.5, LARGE, steady(6, 90))
+check(f"outside Kwon's range (large ship 14 kn): ETA = calm exactly, delay None, reason given ({out['reason'][:40]}…)",
+      out["eta_hours"] == out["calm_eta_hours"] and out["wind_delay_min"] is None
+      and all(g["timing"] == "calm_speed" and g["loss_status"] == "outside_range" for g in out["legs"]))
+head = eta.leg_times(LEGS, DEP, 10, 5.5, COASTER, steady(6, 90))
+follow = eta.leg_times(LEGS, DEP, 10, 5.5, COASTER, steady(6, 270))
+check(f"steady head wind BN 6: ETA {head['eta_hours']:.3f} h > calm {CALM_H:.3f} h (delay {head['wind_delay_min']} min)",
+      head["eta_hours"] > head["calm_eta_hours"] and all(g["beta_deg"] == 0 for g in head["legs"]))
+check(f"following wind: less delay ({follow['wind_delay_min']} min) than head wind ({head['wind_delay_min']} min)",
+      follow["wind_delay_min"] < head["wind_delay_min"])
+check("head wind BN 6: each leg = 3 km / (10 kn · (1 − 37.85 %)) (sanity table)",
+      all(close(g["duration_h"], 3.0 / (sl.speed_loss(6, 0, 10, 5.5, COASTER)["v_eff_kn"] * 1.852), 1e-12) for g in head["legs"]))
+check("the durations add up to the ETA", close(sum(g["duration_h"] for g in head["legs"]), head["eta_hours"], 1e-9))
+gaps = [g["leg"] for g, n in zip(head["legs"], head["legs"][1:])
+        if abs(n["start"] - (g["start"] + timedelta(hours=g["duration_h"]))) > timedelta(milliseconds=1)]
+check("each leg starts when the one before ends (no gaps), the first at the departure",
+      not gaps and head["legs"][0]["start"] == DEP
+      and abs(head["arrival"] - DEP - timedelta(hours=head["eta_hours"])) <= timedelta(milliseconds=1), gaps)
+check("time = start + duration / 2",
+      all(abs(g["time"] - g["start"] - timedelta(hours=g["duration_h"] / 2)) <= timedelta(milliseconds=1) for g in head["legs"]))
+check(f"delay_min(): (2.5 h − 2.0 h) · 60 = {eta.delay_min(2.5, 2.0)} min", eta.delay_min(2.5, 2.0) == 30.0)
+
+print("\n=== eta.py: time dependence, forecast end, cap ===")
+seen = []
+
+
+def after_noon(lat, lon, when):
+    seen.append(when)
+    return {"wind_ms": 12.0, "wind_dir_deg": 90, "bn": 6} if when.hour >= 12 else {"wind_ms": 0.0, "wind_dir_deg": 90, "bn": 0}
+
+
+DEP11 = datetime(2026, 12, 16, 11, 20, tzinfo=timezone.utc)
+td = eta.leg_times(LEGS, DEP11, 10, 5.5, COASTER, after_noon)
+early = [g for g in td["legs"] if g["start"].hour < 12]
+late_ = [g for g in td["legs"] if g["start"].hour >= 12]
+check(f"strong wind only after 12:00 (departure 11:20): legs {[g['leg'] for g in early]} keep V0, "
+      f"legs {[g['leg'] for g in late_]} slow down",
+      early and late_ and all(g["extra_min"] == 0 and g["loss_pct"] == 0 for g in early)
+      and all(g["extra_min"] > 0 for g in late_))
+check("the weather is looked up at each leg's START time (in order)", seen == [g["start"] for g in td["legs"]])
+slow_first = eta.leg_times(LEGS, DEP11, 10, 5.5, COASTER, lambda la, lo, w: steady(6, 90)(la, lo, w))
+check("a slow leg pushes the later legs later: with wind from the start, leg 5 starts later",
+      slow_first["legs"][4]["start"] > td["legs"][4]["start"])
+END = DEP + timedelta(minutes=40)
+fe = eta.leg_times(LEGS, DEP, 10, 5.5, COASTER,
+                   lambda la, lo, w: None if w > END else {"wind_ms": 12.0, "wind_dir_deg": 90, "bn": 6})
+beyond = [g for g in fe["legs"] if not g["forecast"]]
+check(f"after the end of the forecast: legs {[g['leg'] for g in beyond]} keep V0, status no_forecast, calm_speed",
+      beyond and all(g["loss_status"] == "no_forecast" and g["timing"] == "calm_speed" and g["extra_min"] == 0
+                     and close(g["duration_h"], 3.0 / 18.52, 1e-12) for g in beyond))
+nd = eta.leg_times(LEGS[:2], DEP, 10, 5.5, COASTER, lambda la, lo, w: {"wind_ms": 12.0, "wind_dir_deg": None, "bn": 6})
+check("no wind direction: V0, status no_direction, delay None",
+      all(g["loss_status"] == "no_direction" and g["timing"] == "calm_speed" for g in nd["legs"]) and nd["wind_delay_min"] is None)
+cap = eta.leg_times(LEGS[:3], DEP, 10, 5.5, COASTER, steady(8, 90))
+check("BN 8 head: the capped legs keep capped: true and use 50 % (V_eff 5 kn)",
+      all(g["capped"] and g["v_eff_kn"] == 5.0 and close(g["duration_h"], 3.0 / (5 * 1.852), 1e-12) for g in cap["legs"]))
+check("the input legs are not changed", "start" not in LEGS[0] and "timing" not in LEGS[0])
 
 print(f"\n{'all passed' if not failures else f'{failures} FAILED'}")
 sys.exit(1 if failures else 0)

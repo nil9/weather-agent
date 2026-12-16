@@ -1407,9 +1407,28 @@ def route(from_lat: float, from_lon: float, to_lat: float, to_lon: float,
                                         "path": shortest_path, "legs": shortest_legs, **rw.summarize(shortest_legs)}
             weather_info["avoided_rough_legs"] = ([g for g in shortest_legs if g["status"] == "red"]
                                                   if changed else [])
+        # Wind-adjusted times (wind/eta.py, step 3), AFTER the path is fixed: the route choice
+        # above used calm-speed times, so the path never changes here. The rule checks read these
+        # timed legs; calm_rough_count is what the route choice saw.
+        try:
+            timed = rw.timed_legs([_lat_lon(p) for p in points], dep, speed_kn, field, **limits, hull=hull, draft_m=draft_m)
+            if weather == "aware":
+                short_timed = rw.timed_legs(shortest_path, dep, speed_kn, field, **limits, hull=hull, draft_m=draft_m)
+        except rw.RouteWeatherError as exc:
+            raise RouteError(str(exc)) from exc
+        weather_info.update({"legs": timed["legs"], **rw.summarize(timed["legs"]), "no_forecast_legs": timed["beyond"],
+                             "calm_rough_count": timed["calm_rough_count"]})
+        if weather == "aware":
+            sh = weather_info["shortest"]
+            sh.update({"legs": short_timed["legs"], **rw.summarize(short_timed["legs"]),
+                       "eta_text": eta_text(short_km / KM_PER_NM / speed_kn + short_timed["delay_h"]),
+                       "eta_estimated": short_timed["basis"] == "estimated"})
     distance_km = _length(points)
     distance_nm = distance_km / KM_PER_NM
-    eta_hours = distance_nm / speed_kn
+    calm_eta_hours = distance_nm / speed_kn
+    # The ETA: calm ETA + the wind delay of the timed legs (an ESTIMATE; exactly the calm ETA
+    # without weather, without a speed-loss model or outside Kwon's range).
+    eta_hours = calm_eta_hours + (timed["delay_h"] if weather_info else 0.0)
 
     result = {
         "path": [_lat_lon(p) for p in points],
@@ -1418,6 +1437,11 @@ def route(from_lat: float, from_lon: float, to_lat: float, to_lon: float,
         "speed_kn": speed_kn,
         "eta_hours": round(eta_hours, 3),
         "eta_text": eta_text(eta_hours),
+        "calm_eta_hours": round(calm_eta_hours, 3),
+        # None when no leg was estimated (weather off, no model, outside Kwon's range): not "0 min"
+        "wind_delay_min": timed["wind_delay_min"] if weather_info else None,
+        "eta_basis": timed["basis"] if weather_info else "calm",
+        "eta_basis_reason": (timed["reason"] if weather_info else "weather along the route is off"),
         "start": {"clicked": [from_lat, from_lon], "snapped": _lat_lon(grid.center(start)),
                   "snap_km": round(start_snap, 2), "name": place_name(from_lat, from_lon)},
         "end": {"clicked": [to_lat, to_lon], "snapped": _lat_lon(grid.center(goal)),

@@ -129,11 +129,72 @@ wrong = [g["leg"] for g in cl
          if (lambda e: (g["loss_pct"], g["v_eff_kn"], g["capped"]) != (e["loss_pct"], e["v_eff_kn"], e["capped"]))(
              sl.speed_loss(g["wind_bft"], g["beta_deg"], 10, 5.5, COASTER_HULL))]
 check("each leg's loss is speed_loss(wind_bft, beta_deg, speed, draft, hull)", not wrong, wrong)
-strip2 = lambda gs: [{k: v for k, v in g.items() if k not in rw.LOSS_FIELDS} for g in gs]   # noqa: E731
-check("with the hull: the same legs apart from the loss fields (times, weather, β)",
-      strip2(cl) == strip2(r10["weather"]["legs"]))
-check("... the same path, distance and ETA (step 2 shows the loss, the ETA doesn't use it yet)",
-      rc["path"] == r10["path"] and rc["distance_km"] == r10["distance_km"] and rc["eta_hours"] == r10["eta_hours"])
+
+print("\n=== wind-adjusted ETA (wind resistance step 3, wind/eta.py) ===")
+check("with the hull: the same path and distance as without (the route choice uses calm times)",
+      rc["path"] == r10["path"] and rc["distance_km"] == r10["distance_km"])
+check(f"coaster: ETA {rc['eta_hours']} h (est.) ≥ calm ETA {rc['calm_eta_hours']} h = the ETA without hull; "
+      f"wind delay {rc['wind_delay_min']} min",
+      rc["eta_basis"] == "estimated" and rc["eta_hours"] >= rc["calm_eta_hours"]
+      and rc["calm_eta_hours"] == r10["eta_hours"] and rc["wind_delay_min"] is not None
+      and abs(rc["wind_delay_min"] / 60 - (rc["eta_hours"] - rc["calm_eta_hours"])) < 0.002)
+allc = sorted(cl + rc["weather"]["no_forecast_legs"], key=lambda g: g["leg"])
+gaps = [g["leg"] for g, n in zip(allc, allc[1:]) if abs(g["start_h"] + g["duration_h"] - n["start_h"]) > 1e-4]
+check("leg times are consecutive: each leg starts when the one before ends (no gaps)",
+      not gaps and allc[0]["start_h"] == 0, gaps)
+check("the durations add up to the ETA", abs(sum(g["duration_h"] for g in allc) - rc["eta_hours"]) < 0.002)
+fmt = lambda h: (DEPARTURE + pd.Timedelta(hours=h)).strftime("%Y-%m-%dT%H:%MZ")      # noqa: E731
+wrong = [g["leg"] for g in allc if g["start_utc"] != fmt(g["start_h"]) or g["time_utc"] != fmt(g["start_h"] + g["duration_h"] / 2)]
+check("start_utc = departure + start_h; time_utc = start + duration / 2", not wrong, wrong)
+wrong = [g["leg"] for g in cl if g["timing"] == "wind"
+         and abs(g["duration_h"] * g["v_eff_kn"] * 1.852 - (g["to_km"] - g["from_km"])) > 0.1]
+check("each wind-timed leg: duration = length / V_eff (km shown to 0.1)", not wrong, wrong)
+check("without a model (sailboat, no hull): exactly the calm-time legs of legs_split(), ETA = calm, delay None",
+      legs == rw.legs_split(r["path"], DEPARTURE, r["speed_kn"], FIELD)[0] and r["eta_hours"] == r["calm_eta_hours"]
+      and r["wind_delay_min"] is None and r["eta_basis"] == "calm")
+LARGE_HULL = {"speed_loss_model": "kwon", "length_m": 225, "beam_m": 32.3, "block_coefficient": 0.82, "load_condition": "laden"}
+rw.get_field = lambda points: FIELD
+try:
+    r14 = routing.route(*A, *B, weather="show", departure=DEPARTURE, speed_kn=14, draft_m=5.5, hull=LARGE_HULL)
+    r14c = routing.route(*A, *B, weather="show", departure=DEPARTURE, speed_kn=14, draft_m=5.5)
+finally:
+    rw.get_field = original_get
+check("outside Kwon's range (large ship hull at 14 kn): ETA = calm ETA exactly, wind delay None (not 0), "
+      f"basis calm ({r14['eta_basis_reason']})",
+      r14["eta_hours"] == r14c["eta_hours"] == r14["calm_eta_hours"] and r14["wind_delay_min"] is None
+      and r14["eta_basis"] == "calm" and "outside Kwon's range" in r14["eta_basis_reason"]
+      and all(g["timing"] == "calm_speed" for g in r14["weather"]["legs"]))
+
+print("\n=== timing note: wind-adjusted times reach rough weather the route choice did not see ===")
+import rule_checker                                                                  # noqa: E402
+late = fixture_field()
+calm_end = pd.Timestamp(r10["weather"]["legs"][-1]["time_utc"])
+rough_from = int(late.hour_index([calm_end])[0]) + 1           # the first hour after the calm passing times
+late.wind_ms[:, :rough_from] = 12.0                              # Bft 6: slows the coaster, not rough (limit Bft 6)
+late.wind_ms[:, rough_from:] = 16.0                              # Bft 7 from that hour: rough
+late.waves_m[:, :] = 0.5
+late.gust_ms[:, :] = 14.0
+rw.get_field = lambda points: late
+try:
+    rl = routing.route(*A, *B, weather="show", departure=DEPARTURE, speed_kn=10, draft_m=5.5, hull=COASTER_HULL)
+    rs = routing.route(*A, *B, weather="show", departure=DEPARTURE, speed_kn=10, draft_m=5.5)
+finally:
+    rw.get_field = original_get
+wl = rl["weather"]
+extra = wl["rough_count"] - wl["calm_rough_count"]
+check(f"fake weather (Bft 6, Bft 7 from {late.times[rough_from]:%H:%M}): the coaster's timed legs have {wl['rough_count']} "
+      f"rough legs, the calm-time legs {wl['calm_rough_count']}; delay {rl['wind_delay_min']} min",
+      wl["calm_rough_count"] == 0 and extra > 0, (wl["rough_count"], wl["calm_rough_count"]))
+check("the path is the same as without the wind timing", rl["path"] == rs["path"])
+rep = rule_checker.check_route(rl)
+want = (f"With wind-adjusted timing, {extra} leg{'s' if extra > 1 else ''} reach rough weather that the route "
+        "choice did not see; time-dependent routing (step 4) will handle this.")
+check(f"check report: timing_note with N = {extra}, also in the report's note",
+      rep["timing_note"] == want and rep["note"].startswith(want), rep["timing_note"])
+check("the R-WX rules use the timed legs (R-WX-01 sees the rough legs)",
+      next(row for row in rep["rows"] if row["id"] == "R-WX-01")["status"] in ("fail", "warn"))
+check("sailboat with the same weather: no timing note (calm times only)",
+      rule_checker.check_route(rs)["timing_note"] is None)
 
 print("\n=== status at the limits (wind > Bft 6, waves > 1.5 m = too rough) ===")
 for args, expected in [((4, 0.9), "green"), ((5, None), "yellow"), ((4, 1.0), "yellow"), ((6, 1.5), "yellow"),

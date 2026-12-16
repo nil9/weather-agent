@@ -1,7 +1,7 @@
 # Plan: wind resistance (`wind/` package)
 
-Status: **plan approved** (with decisions 1–10 below). **Steps 1 and 2 built** (2026-12-15);
-steps 3–4 not yet. Each step below is one build step; only the step that is asked for gets built.
+Status: **plan approved** (with decisions 1–10 below). **Steps 1 and 2 built** (2026-12-15),
+**step 3 built** (2026-12-16); step 4 not yet. Each step below is one build step; only the step that is asked for gets built.
 
 ## Goal
 
@@ -165,7 +165,7 @@ and the existing fields are unchanged.
     `no_direction` (no wind direction, so no β) and `no_forecast` (after the end of the forecast).
   - **Web:** the three legs tables show "Speed loss (est.)" and "Speed through water (est.)".
   - **Chat:** `route_weather_tool()` returns the fields as estimates.
-  - **Not yet:** leg times, ETAs, routes and R-SPD-01 don't use them (step 3).
+  - **Step 3** (built) uses them for the leg times, the ETA and R-SPD-01; routes don't change.
 - **How the hull reaches the legs:** `voyage.router_settings()` adds the profile's `hull` (model,
   L, B, C_B, load condition). `routing.route(hull=…)` passes it with the route's `draft_m` to
   `route_weather.legs_split()`.
@@ -321,7 +321,30 @@ of a real vessel). `block_coefficient` is already there.
 
 ---
 
-## Step 3: `eta.py`: time per leg and the new ETA
+## Step 3: `eta.py`: time per leg and the new ETA ✅ built
+
+**As built (2026-12-16):**
+- **Paths are decided on calm times, then timed.** Every route decision (the weather-aware detour
+  and "keep the shortest if not calmer") still uses the calm-speed legs of `legs_split()`. Only
+  the final path, and the shortest path it is compared with, are then timed by
+  `route_weather.timed_legs()` → `wind.eta.leg_times()`. So paths and distances never change in
+  this step.
+  - **Rough legs the route choice didn't see:** the rule checks (R-WX-*, R-SPD-01) use the timed
+    legs. If those have more rough legs than the calm-time legs (`weather.calm_rough_count`), the
+    check report gets a code-built `timing_note`: "With wind-adjusted timing, N leg(s) reach rough
+    weather that the route choice did not see; time-dependent routing (step 4) will handle this."
+- **Weather at the leg's start:** each leg's weather is looked up at its START time (the walk's
+  only known time); `time_utc` is start + duration / 2.
+- **Exact calm ETA:** ETA = calm ETA + Σ (len/V_eff − len/V0). Calm weather (BN 0), legs without an
+  estimate, and vessels without a model (or outside Kwon's range) give exactly today's ETA.
+- **Fallback:** a leg whose status is not `estimated` (`not_modelled`, `outside_range`,
+  `no_direction`, `no_forecast`) uses V0 and is marked `timing: "calm_speed"`.
+- **No model:** a vessel without a model (sailboat, motor yacht, no profile) gets exactly the
+  calm-time legs as before.
+- **`wind_delay_min` is None** (not 0) when no leg was estimated: no model, or outside Kwon's range
+  (same reasoning as decision 8). `eta_basis` is `estimated` or `calm` (with `eta_basis_reason`).
+- **Labels:** the wind-adjusted ETA is an estimate and is labelled "(est.)" wherever it is shown.
+  The map popup and the no-passages alternative show the calm ETA, labelled "(calm)".
 
 **What it computes.** It goes along the route leg by leg. Each leg's weather is read at the
 time the boat actually gets there, which depends on how slow the previous legs were. Then:

@@ -974,6 +974,30 @@ def test_code(cases) -> int:
     check("the Details table has the loss fields too, and the page labels them 'est.' with the note",
           all(set(rw.LOSS_FIELDS) <= set(g) for g in chat.route_legs_table(rw_info))
           and PAGE.count('"Speed loss (est.)", "Speed through water (est.)"') == 3 and "SPEED_LOSS_NOTE" in PAGE)
+    # Wind-adjusted ETA (wind resistance step 3): code-built sentence, numbers from the tool only
+    check(f"route_weather_tool with the coaster: eta_basis estimated, ETA {co_info['eta_text']} (calm "
+          f"{co_info['calm_eta_text']}), wind delay {co_info['wind_delay_min']} min",
+          co_info["eta_basis"] == "estimated" and co_info["wind_delay_min"] is not None
+          and co_info["eta_hours"] >= co_info["calm_eta_hours"] and bool(co_info["arrival_utc"]))
+    sent = chat.wind_effect_sentence(co_info)
+    allowed = ({str(round(co_info["wind_delay_min"]))} | {str(g["leg"]) for g in co_info["legs"]} | {"1", "50"})
+    nums = set(re.findall(r"\d+", sent))
+    check(f"the delay sentence uses only numbers from the tool: {sent!r}",
+          sent.startswith("Estimated wind delay:") and nums <= allowed, nums - allowed)
+    ans = chat.route_weather_answer(co_info, "is my route safe?")
+    check("the route-weather answer has the sentence and labels the arrival (est.)", sent in ans and "(est.)" in ans)
+    for prof, speed, draft in (("small_sailboat", 6, 2.0), ("motor_yacht", 15, 1.5)):
+        p_info = json.loads(chat.route_weather_tool({**ROUTE, "profile": prof, "speed_kn": speed, "draft_m": draft})())
+        check(f"{prof}: 'Wind effect not modelled for this vessel.', wind delay None, ETA = calm",
+              chat.wind_effect_sentence(p_info) == "Wind effect not modelled for this vessel."
+              and "Wind effect not modelled for this vessel." in chat.route_weather_answer(p_info)
+              and p_info["wind_delay_min"] is None and p_info["eta_hours"] == p_info["calm_eta_hours"])
+    out_info = {**co_info, "eta_basis": "calm", "wind_delay_min": None,
+                "legs": [{**g, "loss_status": "outside_range"} for g in co_info["legs"]]}
+    check("outside Kwon's range: '... at this speed (outside Kwon's range).'",
+          chat.wind_effect_sentence(out_info) == "Wind effect not modelled for this vessel at this speed (outside Kwon's range).")
+    check("page: the route summary shows 'ETA … (est.) · calm: … · wind delay … min'",
+          "(est.) · calm: ${etaText(r.calm_eta_hours)} · wind delay" in PAGE and "function estEta(" in PAGE)
     check("page: the three leg tables show Wind from, Relative wind and Apparent wind",
           PAGE.count('"Wind from", "Relative wind", "Apparent wind"') == 3 and "function relativeWind(g)" in PAGE)
     check("repeated sentences removed, line breaks kept",

@@ -124,6 +124,10 @@ def summarize(kind: str, label: str, r: dict) -> dict:
     return {
         "kind": kind, "label": label, "distance_km": r["distance_km"], "distance_nm": r["distance_nm"],
         "eta_text": r["eta_text"], "eta_hours": r["eta_hours"], "via": r.get("via", []),
+        # the ETA is an estimate when the wind was included (wind/eta.py); calm ETA for comparison
+        "eta_estimated": r.get("eta_basis") == "estimated",
+        "calm_eta_text": routing.eta_text(r["calm_eta_hours"]) if r.get("calm_eta_hours") is not None else r["eta_text"],
+        "wind_delay_min": r.get("wind_delay_min"),
         "worst_wind_bft": top["wind_bft"] if top else None,
         "worst_wind_at": f"{top['time_utc'][11:16]} UTC (leg {top['leg']})" if top else None,
         "worst_gust_bft": max(gusts) if gusts else None, "worst_waves_m": max(waves) if waves else None,
@@ -351,11 +355,27 @@ def passage_plan(from_lat, from_lon, to_lat, to_lon, kind: str, settings: dict) 
     speed_kmh = r["speed_kn"] * routing.KM_PER_NM
     departure = routing._departure((r.get("weather") or {}).get("departure_utc") or settings.get("departure"))
     path = r["path"]
+    w = r.get("weather") or {}
+    timed = [g for g in (w.get("legs") or []) + (w.get("no_forecast_legs") or []) if g.get("duration_h") is not None]
+    timed.sort(key=lambda g: g["leg"])
+
+    def hours_at(km: float, last: bool) -> float:
+        """Hours from departure to km along the route: the wind-adjusted leg times (wind/eta.py)
+        when the ETA is estimated, else distance / speed as before."""
+        if r.get("eta_basis") != "estimated" or not timed:
+            return km / speed_kmh
+        if last:
+            return r["eta_hours"]
+        g = next((g for g in timed if km <= g["to_km"]), timed[-1])
+        span = g["to_km"] - g["from_km"]
+        frac = 0.0 if span <= 0 else min(max((km - g["from_km"]) / span, 0.0), 1.0)
+        return g["start_h"] + frac * g["duration_h"]
+
     waypoints, dist = [], 0.0
     for i, p in enumerate(path):
         if i:
             dist += math.dist(tools._to_km(path[i - 1][1], path[i - 1][0]), tools._to_km(p[1], p[0]))
-        eta = departure + pd.Timedelta(hours=dist / speed_kmh)
+        eta = departure + pd.Timedelta(hours=hours_at(dist, i == len(path) - 1 and i > 0))
         port, port_km = rule_checker.harbour_distances(p[0], p[1])
         waypoints.append({"wp": f"WP{i + 1:02d}", "lat": p[0], "lon": p[1],
                           "distance_nm": round(dist / routing.KM_PER_NM, 1), "eta_utc": eta.isoformat(),
@@ -363,7 +383,6 @@ def passage_plan(from_lat, from_lon, to_lat, to_lon, kind: str, settings: dict) 
                           "nearest_port": port, "nearest_port_nm": round(port_km / routing.KM_PER_NM, 1)})
     draft = r["settings"]["draft_m"]
     legs = []
-    w = r.get("weather") or {}
     for g in (w.get("legs") or []) + (w.get("no_forecast_legs") or []):
         pts = [tools._to_km(lon, lat) for lat, lon in g["coords"]]
         min_depth, _ = routing.depths_along(pts)
@@ -372,8 +391,8 @@ def passage_plan(from_lat, from_lon, to_lat, to_lon, kind: str, settings: dict) 
                                          "gust_bft", "waves_m", "status")},
                      # the wind relative to the boat (wind/apparent_wind.py, computed in code)
                      **{k: g.get(k) for k in ("wind_dir_deg", "beta_deg", "v_rel_ms", "relative_wind")},
-                     # the ESTIMATED speed loss (wind/speed_loss.py, computed in code; not in the ETA yet)
-                     **{k: g.get(k) for k in route_weather.LOSS_FIELDS},
+                     # the ESTIMATED speed loss (wind/speed_loss.py) and the leg's time (wind/eta.py)
+                     **{k: g.get(k) for k in route_weather.LOSS_FIELDS + route_weather.TIMING_FIELDS},
                      "min_ukc_m": round(min_depth - draft, 1), "port_of_refuge": port,
                      "port_of_refuge_nm": round(port_km / routing.KM_PER_NM, 1)})
     rc = r["rule_check"]
@@ -381,6 +400,9 @@ def passage_plan(from_lat, from_lon, to_lat, to_lon, kind: str, settings: dict) 
         "kind": kind, "label": candidate_label(kind, [from_lat, from_lon, to_lat, to_lon], settings),
         "start": r["start"], "end": r["end"], "distance_km": r["distance_km"], "distance_nm": r["distance_nm"],
         "eta_text": r["eta_text"], "departure_utc": departure.isoformat(), "speed_kn": r["speed_kn"],
+        "eta_estimated": r.get("eta_basis") == "estimated",
+        "calm_eta_text": routing.eta_text(r["calm_eta_hours"]) if r.get("calm_eta_hours") is not None else r["eta_text"],
+        "wind_delay_min": r.get("wind_delay_min"),
         "min_ukc_m": round(r["min_depth_m"] - draft, 1), "via": r.get("via", []), "waypoints": waypoints,
         "legs": legs, "weather_error": r.get("weather_error"),
         "no_forecast_legs": [g["leg"] for g in w.get("no_forecast_legs") or []],

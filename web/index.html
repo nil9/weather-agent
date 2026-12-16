@@ -896,7 +896,7 @@ function compass(deg) { return COMPASS[Math.round(deg / 45) % 8]; }
 function windFrom(g) { return g.wind_dir_deg === null || g.wind_dir_deg === undefined ? "–" : `${compass(g.wind_dir_deg)} ${g.wind_dir_deg}°`; }
 function relativeWind(g) { return g.beta_deg === null || g.beta_deg === undefined ? "–" : `${g.relative_wind}, β ${g.beta_deg}°`; }
 function apparentWind(g) { return g.v_rel_ms === null || g.v_rel_ms === undefined ? "–" : `${g.v_rel_ms} m/s`; }
-// The ESTIMATED speed loss per leg (wind/speed_loss.py, computed in code; the ETA does not use it yet).
+// The ESTIMATED speed loss per leg (wind/speed_loss.py, computed in code; the ETA (est.) includes it).
 function speedLoss(g) {
   if (g.loss_status === "estimated") return `${g.loss_pct.toFixed(1)} %` + (g.capped ? " (capped)" : "");
   if (g.loss_status === "outside_range") return "outside Kwon's range";
@@ -906,7 +906,16 @@ function speedLoss(g) {
 function speedThroughWater(g) { return g.loss_status === "estimated" ? `${g.v_eff_kn.toFixed(1)} kn` : "–"; }
 function speedLossTitle(g) { return g.loss_label || ""; }
 const SPEED_LOSS_NOTE = "Speed loss and speed through the water: estimated with Kwon's method (2008) from the " +
-  "Beaufort force, the relative wind β and the hull; the ETA does not use them yet.";
+  "Beaufort force, the relative wind β and the hull; the ETA (est.) and the leg times include them.";
+// The route's ETA line: the wind-adjusted ETA (wind/eta.py, an estimate) with the calm ETA and the
+// delay, when the route was computed at this speed; otherwise the calm ETA as before.
+function routeEtaLine(r, speed) {
+  if (r.eta_basis === "estimated" && r.speed_kn === speed)
+    return `ETA ${r.eta_text} (est.) · calm: ${etaText(r.calm_eta_hours)} · wind delay ${Math.round(r.wind_delay_min)} min at ${speed} knots`;
+  return `ETA ${etaText(r.distance_nm / speed)} at ${speed} knots` +
+    (r.weather && r.speed_kn === speed ? " · wind effect not modelled" + (r.eta_basis_reason ? ` (${r.eta_basis_reason})` : "") : "");
+}
+function estEta(text, estimated) { return estimated ? `${text} (est.)` : text; }
 
 function legsTable(legs) {
   const table = el("table");
@@ -1163,7 +1172,7 @@ function showRouteResult() {
   const r = lastRoute, speed = routeSpeed();
   if (routeRequest) routeRequest.speed_kn = speed;
   box.append(el("div", "big", `${r.distance_km} km · ${r.distance_nm} nm`));
-  box.append(el("div", null, `ETA ${etaText(r.distance_nm / speed)} at ${speed} knots`));
+  box.append(el("div", null, routeEtaLine(r, speed)));
   const depth = el("div", "depth");
   depth.append(el("strong", null, `Min depth along route: ${r.min_depth_m} m`),
                ` (needs ≥ ${r.required_depth_m} m for ${r.settings.draft_m} m draft` +
@@ -1189,7 +1198,7 @@ function showRouteResult() {
     const a = r.alternative;
     box.append(el("div", "meta", a.error
       ? `Alternative ${a.label}: ${a.error}`
-      : `Alternative ${a.label}: ${a.distance_km} km, ETA ${etaText(a.distance_nm / speed)} ` +
+      : `Alternative ${a.label}: ${a.distance_km} km, ETA ${etaText(a.distance_nm / speed)} (calm) ` +
         `(${a.extra_km >= 0 ? "+" : ""}${a.extra_km} km, grey dashed on the map).`));
   }
   r.snap_warnings.forEach(w => box.append(el("div", "warn", "⚠ " + w)));
@@ -1288,7 +1297,7 @@ function showCandidates() {
   table.append(head);
   const rows = [
     ["Distance", c => `${c.distance_km} km / ${c.distance_nm} nm`],
-    ["ETA", c => c.eta_text],
+    ["ETA", c => estEta(c.eta_text, c.eta_estimated) + (c.eta_estimated ? ` · calm ${c.calm_eta_text}` : "")],
     ["Worst wind", c => c.worst_wind_bft === null ? "–" : `Bft ${c.worst_wind_bft}` + (c.worst_gust_bft !== null ? ` (gusts ${c.worst_gust_bft})` : "")],
     ["Worst waves", c => c.worst_waves_m === null ? "–" : `${c.worst_waves_m} m`],
     ["Min UKC", c => `${c.min_ukc_m} m`],
@@ -1519,7 +1528,9 @@ async function loadPlan() {
     if (!r.ok) throw new Error(plan.detail || r.statusText);
     if (kind !== chosenKind) return;
     planBox.replaceChildren(el("h3", null, `Passage plan: ${plan.label}`));
-    planBox.append(el("div", null, `${plan.start.name} → ${plan.end.name}: ${plan.distance_nm} nm, ETA ${plan.eta_text} ` +
+    planBox.append(el("div", null, `${plan.start.name} → ${plan.end.name}: ${plan.distance_nm} nm, ` +
+                               `ETA ${estEta(plan.eta_text, plan.eta_estimated)}` +
+                               (plan.eta_estimated ? ` (calm ${plan.calm_eta_text}, wind delay ${Math.round(plan.wind_delay_min)} min) ` : " ") +
                                `at ${plan.speed_kn} kn, departure ${plan.departure_utc.slice(0, 16).replace("T", " ")} UTC; ` +
                                `min UKC ${plan.min_ukc_m} m` + (plan.via.length ? `; via ${plan.via.join(" → ")}` : "")));
     const rs = plan.rule_summary;
@@ -1722,10 +1733,11 @@ function showLegs() {
     const head = el("tr");
     ["", "Distance", "ETA", "Worst", "Rough legs"].forEach(h => head.append(el("th", null, h)));
     t.append(head);
-    [["Shortest", s], ["Weather-aware", { ...w, distance_km: lastRoute.distance_km, eta_text: lastRoute.eta_text }]]
+    [["Shortest", s], ["Weather-aware", { ...w, distance_km: lastRoute.distance_km, eta_text: lastRoute.eta_text,
+                                         eta_estimated: lastRoute.eta_basis === "estimated" }]]
       .forEach(([name, v]) => {
         const tr = el("tr");
-        tr.append(el("td", null, name), el("td", null, `${v.distance_km} km`), el("td", null, v.eta_text),
+        tr.append(el("td", null, name), el("td", null, `${v.distance_km} km`), el("td", null, estEta(v.eta_text, v.eta_estimated)),
                   el("td", null, v.max_wind_bft === undefined ? "–"
                     : `Bft ${v.max_wind_bft}` + (v.max_waves_m !== null ? `, ${v.max_waves_m} m` : "")),
                   el("td", null, String(v.rough_count)));
@@ -1903,7 +1915,7 @@ async function computeRoute(from, to) {
       L.polyline(body.path.length > 1 ? body.path : [body.path[0], body.path[0]],
                  { color: "#ffd166", weight: 4, opacity: 0.95 })
         .bindPopup(() => el("div", null,       // text only; ETA for the current speed
-          `${body.distance_km} km · ${body.distance_nm} nm · ETA ${etaText(body.distance_nm / routeSpeed())}`))
+          `${body.distance_km} km · ${body.distance_nm} nm · ETA ${etaText(body.distance_nm / routeSpeed())} (calm)`))
         .addTo(routeLayer);
     }
     hint.textContent = "Click again to start a new route. Changing a setting recalculates this one.";
