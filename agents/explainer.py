@@ -9,6 +9,9 @@ Code checks (the same guardrails as the chat):
 - every cited rule id exists, is in the input, and appears in the explanation text
 - "C1 avoids / passes R-WX-01" must match C1's rule status; "fewer warnings than C2", "lower
   wind than C2", "shorter than C2" must match the numbers in code (claim_problems)
+- negated claims are checked too, the other way round: "C1 does not pass R-WX-01" needs R-WX-01 in
+  C1's fails ("does not avoid": fails or warnings); "none of the candidates pass R-WX-01" needs no
+  candidate that passes it (NEGATED)
 - why the recommended candidate ranks first is written by code (agents/orchestrator.py)
 - every number in the explanation comes from the input or a tool result; no safety claims
 - a later departure that ranks better (the suggestion) is NOT the explainer's job: code adds that
@@ -101,6 +104,14 @@ def counting_problems(text: str, best: dict) -> list[str]:
 CANDIDATE_ID = re.compile(r"\bC\d+\b")
 AVOIDS = re.compile(r"\b(avoid\w*|without|free of|no)\s+(?:the\s+|any\s+)?(R-[A-Z]+-\w+)", re.I)
 PASSES = re.compile(r"\b(pass\w*|meets?|compl(?:y|ies) with)\s+(?:the\s+)?(R-[A-Z]+-\w+)", re.I)
+# Negation directly before an AVOIDS / PASSES verb (tested on the sentence text before the match):
+# "does not / doesn't / never / cannot / fails to" (verb), or a negative subject:
+# "none of the candidates / neither of C1 and C2 / no candidate (can)" (none).
+_AUX = r"(?:(?:can|could|does|do|did|will|would)\s+)?"
+NEGATED = re.compile(
+    r"(?P<verb>(?:\bnot|n't|\bnever|\bcannot|\bfail(?:s|ed|ing)?\s+to)\s+)$"
+    r"|(?P<none>(?:\b(?:none|neither)(?:\s+of\s+(?:[\w'-]+\s+){1,4})?\s*" + _AUX + r""
+    r"|\bno\s+(?:other\s+)?(?:candidates?|routes?|variants?|options?)\s+" + _AUX + r"))$", re.I)
 # "C1 has fewer warnings than C2": (pattern, value per candidate, which way is "smaller")
 COMPARE = [
     (re.compile(r"\b(fewer|less|more)\s+warnings?\b.*?\bthan\s+(C\d+)", re.I), lambda c: len(c["warnings"])),
@@ -121,12 +132,19 @@ def claim_problems(text: str, checked: dict) -> list[str]:
     for sentence in chat_sentences(text):
         subject = next((i for i in CANDIDATE_ID.findall(sentence) if i in by_id), default)
         c = by_id[subject]
+        named = [by_id[i] for i in dict.fromkeys(CANDIDATE_ID.findall(sentence)) if i in by_id]
         for m in AVOIDS.finditer(sentence):
-            if m.group(2) in c["fails"] + c["warnings"]:
+            negation = _negation(sentence, m)
+            if negation:
+                problems += negated_problems(m.group(2), "avoid", negation, c, named or checked["candidates"])
+            elif m.group(2) in c["fails"] + c["warnings"]:
                 problems.append(f"{checks.WORDING_PROBLEM}: {subject} does not avoid {m.group(2)} "
                                 f"(its status for {subject} is {'fail' if m.group(2) in c['fails'] else 'warn'})")
         for m in PASSES.finditer(sentence):
-            if m.group(2) in c["fails"]:
+            negation = _negation(sentence, m)
+            if negation:
+                problems += negated_problems(m.group(2), "pass", negation, c, named or checked["candidates"])
+            elif m.group(2) in c["fails"]:
                 problems.append(f"{checks.WORDING_PROBLEM}: {subject} fails {m.group(2)}, it does not pass it")
         for pattern, value in COMPARE:
             for m in pattern.finditer(sentence):
@@ -141,6 +159,33 @@ def claim_problems(text: str, checked: dict) -> list[str]:
                     problems.append(f"{checks.WORDING_PROBLEM}: '{m.group(0)[:60]}' is wrong: {subject} has {a}, "
                                     f"{other['id']} has {b}")
     return problems
+
+
+def _negation(sentence: str, m: re.Match) -> str | None:
+    """'verb' ("C1 does not pass"), 'none' ("none of the candidates pass") or None."""
+    n = NEGATED.search(sentence[:m.start()])
+    return None if n is None else ("verb" if n.group("verb") else "none")
+
+
+def _status(c: dict, rid: str) -> str:
+    return ("fail" if rid in c["fails"] else "warn" if rid in c["warnings"]
+            else "pass" if rid in c.get("passed", []) else "not checked")
+
+
+def negated_problems(rid: str, verb: str, negation: str, subject: dict, scope: list[dict]) -> list[str]:
+    """A negated claim must be true: 'C1 does not pass X' needs X in C1's fails ('does not avoid X':
+    fails or warnings); 'none pass / avoid X' needs no candidate in scope that passes X."""
+    if negation == "none":
+        return [f"{checks.WORDING_PROBLEM}: {c['id']} passes {rid}, the text says no candidate does"
+                for c in scope if rid in c.get("passed", [])]
+    bad = subject["fails"] + (subject["warnings"] if verb == "avoid" else [])
+    if rid in bad:
+        return []
+    status = _status(subject, rid)
+    if status == "pass":
+        return [f"{checks.WORDING_PROBLEM}: {subject['id']} passes {rid}, the text says it does not"]
+    return [f"{checks.WORDING_PROBLEM}: {subject['id']} does not fail {rid} (its status is {status}), "
+            f"the text says it does not {verb} it"]
 
 
 def chat_sentences(text: str) -> list[str]:

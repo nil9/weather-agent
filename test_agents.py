@@ -428,6 +428,35 @@ check("'C1 is shorter than C2' is fine (60.1 vs 61.0); 'longer' refused",
       and explainer.claim_problems("C1 is longer than C2.", bug) != [])
 check("'C1 has a lower worst wind than C2' refused (5 vs 4)",
       explainer.claim_problems("C1 has a lower worst wind than C2.", bug) != [])
+# Live run bug (trace 20261216-112804-90c8): "None of the candidates pass the R-WX-01 rule" was read
+# as "C1 passes R-WX-01". Negated claims are checked the other way round.
+def _cand(cid, fails, warnings, passed):
+    return {"id": cid, "label": f"{cid} (x)", "departure_offset_h": 0, "fails": fails, "warnings": warnings,
+            "passed": passed, "distance_km": 43.67, "worst_wind_bft": 7, "worst_waves_m": None}
+all_fail = {"candidates": [_cand("C1", ["R-WX-01"], ["R-ZONE-03"], ["R-UKC-01"]),
+                           _cand("C2", ["R-WX-01"], ["R-ZONE-03"], ["R-UKC-01"])],
+            "recommended_id": None, "least_bad_id": "C1"}
+one_passes = {**all_fail, "candidates": all_fail["candidates"]
+              + [_cand("C3", [], ["R-ZONE-03"], ["R-UKC-01", "R-WX-01"])]}
+TEXT_90C8 = ("None of the candidates pass the R-WX-01 rule, with the maximum Beaufort 7 wind at 08:07 UTC "
+             "(leg 1) exceeding the limit of Beaufort 6 (caution from 5). The least bad candidate, C1, has "
+             "the shortest route (43.67 km) but still fails this rule.")
+for text in (TEXT_90C8, "C1 does not pass R-WX-01.", "C1 doesn't meet R-WX-01.", "C1 fails to comply with R-WX-01.",
+             "No candidate passes R-WX-01.", "C1 does not avoid R-WX-01.", "C1 does not avoid R-ZONE-03."):
+    p_ = explainer.claim_problems(text, all_fail)
+    check(f"negated and true, accepted: '{text[:50]}'", p_ == [], p_)
+for text, expect in (("None of the candidates pass R-WX-01.", "C3 passes R-WX-01, the text says no candidate does"),
+                     ("No candidate passes R-WX-01.", "C3 passes R-WX-01, the text says no candidate does"),
+                     ("C3 does not pass R-WX-01.", "C3 passes R-WX-01, the text says it does not"),
+                     ("C3 does not avoid R-WX-01.", "C3 passes R-WX-01, the text says it does not")):
+    p_ = explainer.claim_problems(text, one_passes)
+    check(f"negated but false (C3 passes R-WX-01), refused: '{text}'", any(expect in x for x in p_), p_)
+for text in ("C1 passes R-WX-01.", "C1 passes the R-WX-01 rule.", "C1 has no warnings and passes R-WX-01.",
+             "C1, which is not the shortest, passes R-WX-01."):
+    p_ = explainer.claim_problems(text, all_fail)
+    check(f"false pass claim still refused: '{text}'", any("C1 fails R-WX-01, it does not pass it" in x for x in p_), p_)
+p_ = explainer.claim_problems("C1 avoids R-WX-01.", all_fail)
+check("false avoid claim still refused: 'C1 avoids R-WX-01.'", any("C1 does not avoid R-WX-01" in x for x in p_), p_)
 ranking = orchestrator.ranking_sentence(bug)
 check(f"why C1 wins is written by code ({ranking})",
       ranking.startswith("Recommended: C1 (shortest, +0 h), the best candidate for the requested departure.")
