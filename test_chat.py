@@ -996,6 +996,11 @@ def test_code(cases) -> int:
                 "legs": [{**g, "loss_status": "outside_range"} for g in co_info["legs"]]}
     check("outside Kwon's range: '... at this speed (outside Kwon's range).'",
           chat.wind_effect_sentence(out_info) == "Wind effect not modelled for this vessel at this speed (outside Kwon's range).")
+    desc = chat.ROUTE_WEATHER_SPEC["function"]["description"]
+    check("the route-weather tool spec marks its boundary (depth / zones / distance / detour -> "
+          "get_route_explanation) and keeps the estimate wording",
+          "Not for depth, zones, distance or the detour: those come from get_route_explanation." in desc
+          and "Always call these values estimates; never compute or change times." in desc)
     check("page: the route summary shows 'ETA … (est.) · calm: … · wind delay … min'",
           "(est.) · calm: ${etaText(r.calm_eta_hours)} · wind delay" in PAGE and "function estEta(" in PAGE)
     check("page: the three leg tables show Wind from, Relative wind and Apparent wind",

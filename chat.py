@@ -937,7 +937,8 @@ ROUTE_WEATHER_SPEC = tools._spec(
     "and loss_label (the reason when there is no estimate). The ETA (eta_text, arrival_utc) includes the "
     "estimated loss when eta_basis is 'estimated'; calm_eta_text is the ETA without wind and wind_delay_min "
     "the difference. Always call these values estimates; never compute or change times. Explain these values; never compute them. Use it for every "
-    "question about the weather or conditions along the route.")
+    "question about the weather or conditions along the route. Not for depth, zones, distance or the "
+    "detour: those come from get_route_explanation.")
 
 
 def why_route_answer(facts: dict) -> str:
