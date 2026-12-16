@@ -27,7 +27,7 @@ import pandas as pd
 import clock
 import real_data
 import tools
-from wind import apparent_wind
+from wind import apparent_wind, speed_loss
 
 FORECAST_URL = real_data.OPENMETEO_URL
 MARINE_URL = os.environ.get("OPENMETEO_MARINE_URL", "https://marine-api.open-meteo.com/v1/marine")
@@ -203,6 +203,31 @@ def corridor_points(path: list[list[float]], ends: list[list[float]]) -> list[tu
 # Legs without weather (after the end of the forecast): no wind relative to the boat either.
 NO_RELATIVE_WIND = {"wind_dir_deg": None, "heading_deg": None, "beta_deg": None, "v_rel_ms": None,
                     "relative_wind": None}
+# The estimated speed loss per leg (wind/speed_loss.py; wind plan step 2: shown, not in the ETA yet).
+LOSS_FIELDS = ("loss_pct", "v_eff_kn", "capped", "loss_model", "loss_status", "loss_label")
+
+
+def _no_loss(status: str, label: str) -> dict:
+    return {"loss_pct": None, "v_eff_kn": None, "capped": False, "loss_model": None,
+            "loss_status": status, "loss_label": label}
+
+
+NO_FORECAST_LOSS = _no_loss("no_forecast", "no forecast")
+NO_DIRECTION_LOSS = _no_loss("no_direction", "no wind direction")
+
+
+def leg_speed_loss(legs: list[dict], speed_kn: float, draft_m: float | None, hull: dict | None) -> list[dict]:
+    """NEW leg dicts with the estimated speed loss (LOSS_FIELDS), from speed_loss.speed_loss(),
+    the only entry point to the model. A leg without a wind direction has no β: no_direction."""
+    out = []
+    for g in legs:
+        if g.get("beta_deg") is None:
+            out.append({**g, **NO_DIRECTION_LOSS})
+            continue
+        r = speed_loss.speed_loss(g["wind_bft"], g["beta_deg"], speed_kn, draft_m, hull)
+        out.append({**g, "loss_pct": r["loss_pct"], "v_eff_kn": r["v_eff_kn"], "capped": r["capped"],
+                    "loss_model": r["model"], "loss_status": r["status"], "loss_label": r["label"]})
+    return out
 
 
 def status(bft: int, waves: float | None, wind_limit_bft: int = ROUGH_WIND_BFT,
@@ -227,7 +252,8 @@ def legs_along(path: list[list[float]], departure: pd.Timestamp, speed_kn: float
 
 def legs_split(path: list[list[float]], departure: pd.Timestamp, speed_kn: float, field: Field,
                wind_limit_bft: int = ROUGH_WIND_BFT, waves_limit_m: float = ROUGH_WAVES_M,
-               leg_km: float = LEG_KM) -> tuple[list[dict], list[dict]]:
+               leg_km: float = LEG_KM, hull: dict | None = None,
+               draft_m: float | None = None) -> tuple[list[dict], list[dict]]:
     """(legs with weather, legs after the end of the forecast). The second list has the same
     leg fields without weather (status "none"), so a trip that runs past the forecast still
     gets a route; rule R-WX-04 then warns. A departure BEFORE the forecast starts is an
@@ -280,7 +306,7 @@ def legs_split(path: list[list[float]], departure: pd.Timestamp, speed_kn: float
         if not inside[k]:
             beyond.append({**base, "wind_ms": None, "wind_bft": None, "gust_ms": None, "gust_bft": None,
                            "waves_m": None, "status": "none", "forecast_hour_utc": None,
-                           "coords": coords_between(a, b), **NO_RELATIVE_WIND})
+                           "coords": coords_between(a, b), **NO_RELATIVE_WIND, **NO_FORECAST_LOSS})
             continue
         h = hours[len(legs)]
         wind = float(field.wind_ms[i, h])
@@ -299,8 +325,10 @@ def legs_split(path: list[list[float]], departure: pd.Timestamp, speed_kn: float
             "coords": coords_between(a, b),
             "wind_dir_deg": direction,
         })
-    # The wind relative to the boat (heading, β, apparent wind): added fields only (pure, in code).
-    return apparent_wind.leg_wind(legs, speed_kn * apparent_wind.KN_TO_MS), beyond
+    # The wind relative to the boat (heading, β, apparent wind), then the ESTIMATED speed loss
+    # (hull: the profile's; without one "not modelled"): added fields only, times unchanged.
+    legs = apparent_wind.leg_wind(legs, speed_kn * apparent_wind.KN_TO_MS)
+    return leg_speed_loss(legs, speed_kn, draft_m, hull), beyond
 
 
 def summarize(legs: list[dict]) -> dict:

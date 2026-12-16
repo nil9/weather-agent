@@ -98,13 +98,42 @@ try:
     r0 = routing.route(*A, *B, weather="show", departure=DEPARTURE)
 finally:
     rw.get_field = original_get
-strip = lambda gs: [{k: v for k, v in g.items() if k not in NEW} for g in gs]          # noqa: E731
+strip = lambda gs: [{k: v for k, v in g.items() if k not in NEW + rw.LOSS_FIELDS} for g in gs]   # noqa: E731
 check("without a direction: the same legs apart from the new fields (times, weather, statuses)",
       strip(r0["weather"]["legs"]) == strip(legs))
 check("... the same path, distance and ETA (this step doesn't change routes or ETAs)",
       r0["path"] == r["path"] and r0["distance_km"] == r["distance_km"] and r0["eta_hours"] == r["eta_hours"])
 check("... and the new fields are None there (no direction known)",
       all(g["beta_deg"] is None and g["v_rel_ms"] is None and g["relative_wind"] is None for g in r0["weather"]["legs"]))
+check("... and the speed loss says no_direction there (step 2), not no_forecast",
+      all(g["loss_status"] == "no_direction" and g["loss_pct"] is None for g in r0["weather"]["legs"]))
+
+print("\n=== estimated speed loss per leg (wind resistance step 2) ===")
+from wind import speed_loss as sl                                         # noqa: E402
+COASTER_HULL = {"speed_loss_model": "kwon", "length_m": 88, "beam_m": 13.5, "block_coefficient": 0.75,
+                "load_condition": "laden"}
+check("without a hull (no profile): every leg 'not modelled', model 'none'",
+      all(g["loss_status"] == "not_modelled" and g["loss_model"] == "none" and g["loss_pct"] is None for g in legs))
+rw.get_field = lambda points: FIELD
+try:
+    rc = routing.route(*A, *B, weather="show", departure=DEPARTURE, speed_kn=10, draft_m=5.5, hull=COASTER_HULL)
+    r10 = routing.route(*A, *B, weather="show", departure=DEPARTURE, speed_kn=10, draft_m=5.5)
+finally:
+    rw.get_field = original_get
+cl = rc["weather"]["legs"]
+check(f"coaster hull: every leg estimated, model 'kwon', label 'estimated (Kwon 2008)' "
+      f"(losses {[g['loss_pct'] for g in cl]} %)",
+      all(g["loss_status"] == "estimated" and g["loss_model"] == "kwon" and g["loss_label"] == "estimated (Kwon 2008)"
+          for g in cl))
+wrong = [g["leg"] for g in cl
+         if (lambda e: (g["loss_pct"], g["v_eff_kn"], g["capped"]) != (e["loss_pct"], e["v_eff_kn"], e["capped"]))(
+             sl.speed_loss(g["wind_bft"], g["beta_deg"], 10, 5.5, COASTER_HULL))]
+check("each leg's loss is speed_loss(wind_bft, beta_deg, speed, draft, hull)", not wrong, wrong)
+strip2 = lambda gs: [{k: v for k, v in g.items() if k not in rw.LOSS_FIELDS} for g in gs]   # noqa: E731
+check("with the hull: the same legs apart from the loss fields (times, weather, β)",
+      strip2(cl) == strip2(r10["weather"]["legs"]))
+check("... the same path, distance and ETA (step 2 shows the loss, the ETA doesn't use it yet)",
+      rc["path"] == r10["path"] and rc["distance_km"] == r10["distance_km"] and rc["eta_hours"] == r10["eta_hours"])
 
 print("\n=== status at the limits (wind > Bft 6, waves > 1.5 m = too rough) ===")
 for args, expected in [((4, 0.9), "green"), ((5, None), "yellow"), ((4, 1.0), "yellow"), ((6, 1.5), "yellow"),

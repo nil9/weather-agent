@@ -146,6 +146,37 @@ try:
     check("unknown profile: error", False)
 except KeyError:
     check("unknown profile: error", True)
+# Hull values for the speed loss (wind resistance step 2)
+import voyage                                                         # noqa: E402
+co = rule_checker.profile_settings("coaster")
+check(f"coaster: L {co['length_m']} m, B {co['beam_m']} m, {co['load_condition']}, model {co['speed_loss_model']}",
+      (co["length_m"], co["beam_m"], co["load_condition"], co["speed_loss_model"]) == (88, 13.5, "laden", "kwon"))
+check("sailboat: model none, no load condition", (sail["speed_loss_model"], sail["load_condition"]) == ("none", None))
+good = profiles["profiles"]["coaster"]
+
+
+def refused(**change):
+    p = {k: v for k, v in {**good, **change}.items() if v is not ...}
+    try:
+        rule_checker._check_profile("test", p)
+        return False
+    except rule_checker.RulebookError:
+        return True
+
+
+check("refused: kwon profile without length_m / with negative length_m / beam_m 0",
+      refused(length_m=...) and refused(length_m=-88) and refused(beam_m=0))
+check("refused: unknown load_condition, unknown speed_loss_model",
+      refused(load_condition="half") and refused(speed_loss_model="magic"))
+try:
+    rule_checker._check_profile("test", {**profiles["profiles"]["small_sailboat"]})
+    check("accepted: a 'none' profile without load_condition", "load_condition" not in profiles["profiles"]["small_sailboat"])
+except rule_checker.RulebookError as exc:
+    check("accepted: a 'none' profile without load_condition", False, exc)
+check("voyage.router_settings(): the profile's hull goes to the router (for the estimated loss)",
+      voyage.router_settings({"profile": "coaster", "speed_kn": 10})["hull"]
+      == {"speed_loss_model": "kwon", "length_m": 88, "beam_m": 13.5, "block_coefficient": 0.75, "load_condition": "laden"}
+      and "hull" not in voyage.router_settings({"speed_kn": 6}))
 import voyage
 
 ROUTE_KEYS = ("draft_m", "margin_m", "speed_kn", "wind_limit_bft", "waves_limit_m")
@@ -236,6 +267,8 @@ check(f"... the wind relative to the boat per leg (e.g. leg 1: from {with_wx[0][
       f"{with_wx[0]['relative_wind']}, β {with_wx[0]['beta_deg']}°, apparent {with_wx[0]['v_rel_ms']} m/s)",
       with_wx and all(all(g.get(k) is not None for k in ("wind_dir_deg", "beta_deg", "v_rel_ms", "relative_wind"))
                       for g in with_wx))
+check(f"... the estimated speed loss per leg (status {sorted({g['loss_status'] for g in plan['legs']})})",
+      all(set(rw.LOSS_FIELDS) <= set(g) for g in plan["legs"]))
 import xml.etree.ElementTree as ET
 doc = voyage.gpx(plan)
 root = ET.fromstring(doc)

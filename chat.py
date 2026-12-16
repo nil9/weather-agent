@@ -662,7 +662,7 @@ def route_weather_answer(info: dict, question: str = "") -> str:
 def route_legs_table(info: dict) -> list[dict]:
     """The legs for the Details table on the page (time, place, wind, gusts, waves, status)."""
     return [{k: g.get(k) for k in ("leg", "time_utc", "lat", "lon", "wind_bft", "gust_bft", "waves_m", "status",
-                                   "wind_dir_deg", "beta_deg", "v_rel_ms", "relative_wind")}
+                                   "wind_dir_deg", "beta_deg", "v_rel_ms", "relative_wind", *rw.LOSS_FIELDS)}
             for g in info["legs"]]
 
 
@@ -850,6 +850,10 @@ def routing_args(route: dict, func=None) -> dict:
     return {k: v for k, v in voyage.router_settings(route).items() if k in names}
 
 
+SPEED_LOSS_NOTE = ("loss_pct and v_eff_kn are ESTIMATES from the vessel's speed-loss model (loss_model, "
+                   "e.g. 'kwon': Kwon 2008); the ETA does not include them yet")
+
+
 def route_weather_tool(route: dict, departure: str | None = None):
     """The read-only route-weather tool, bound to the planned route (weather at each leg's
     passing time, computed in code). `departure` overrides the route's departure time
@@ -861,7 +865,9 @@ def route_weather_tool(route: dict, departure: str | None = None):
         return {"departure_utc": w["departure_utc"], "speed_knots": r["speed_kn"], "variant": w["variant"],
                 "legs": [{k: g.get(k) for k in ("leg", "from_km", "to_km", "time_utc", "lat", "lon", "wind_ms", "wind_bft",
                                                 "gust_ms", "gust_bft", "waves_m", "status", "wind_dir_deg",
-                                                "beta_deg", "v_rel_ms", "relative_wind")} for g in w["legs"]],
+                                                "beta_deg", "v_rel_ms", "relative_wind", *rw.LOSS_FIELDS)}
+                         for g in w["legs"]],
+                "speed_loss_note": SPEED_LOSS_NOTE,
                 "worst": w["worst"], "rough_legs": w["rough_legs"], "limits": w["limits"],
                 "no_forecast_legs": [{k: g[k] for k in ("leg", "time_utc", "lat", "lon")}
                                      for g in w.get("no_forecast_legs") or []],
@@ -877,8 +883,12 @@ ROUTE_WEATHER_SPEC = tools._spec(
     "the limits. Per leg also the wind relative to the boat, computed in code: wind_dir_deg (where "
     "the wind comes from), beta_deg (true-wind angle to the bow: 0 = head wind, 180 = from astern), "
     "v_rel_ms (apparent wind the moving boat feels) and relative_wind (head / bow / beam / quarter / "
-    "tail). Explain these values; never compute them. Use it for every question about the weather "
-    "or conditions along the route.")
+    "tail). Per leg also the ESTIMATED speed loss, computed in code: loss_pct (% of speed lost in "
+    "wind and waves), v_eff_kn (estimated speed through the water), capped (the 50 % cap was hit), "
+    "loss_model (e.g. kwon), loss_status (estimated / outside_range / not_modelled / no_direction) "
+    "and loss_label (the reason when there is no estimate). Always call these values estimates; "
+    "the ETA does not include them yet. Explain these values; never compute them. Use it for every "
+    "question about the weather or conditions along the route.")
 
 
 def why_route_answer(facts: dict) -> str:

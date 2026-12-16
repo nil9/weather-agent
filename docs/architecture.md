@@ -93,7 +93,9 @@ Python tools do every calculation. The local LLM only picks which tools to call 
 
 | 48 | **Wind resistance step 1: apparent wind per leg** — new package `wind/` (pure functions, no project imports): `wind/apparent_wind.py` (`heading_deg`, `beta_deg` = true-wind angle to the bow, 0 = head wind, `v_rel` = apparent wind by vector sum, `relative_label` head / bow / beam / quarter / tail, `leg_wind`); the weather field gets the wind direction (where it comes FROM): real data `wind_direction_10m` from Open-Meteo (an old cache answer without it is fetched again), dummy data from the u / v components forecast with Holt-Winters (`tools._forecast_station_wind_uv`); every leg gets `wind_dir_deg`, `heading_deg`, `beta_deg`, `v_rel_ms`, `relative_wind` (shown in the Route tab, passage plan and chat Details tables; returned by the chat tool, explained, never computed by the LLM); leg times, ETAs and routes unchanged; `test_wind.py` | ✅ Done |
 
-*Last updated: end of step 48.*
+| 49 | **Wind resistance step 2: estimated speed loss per leg** — `wind/speed_loss.py` (pure): `speed_loss()` is the only entry point, the model is chosen by the profile's `speed_loss_model` from `MODELS` (`kwon` now; another model = one function + one entry); Kwon (2008) with the published tables (JMSE 2025, Eq. (1)–(2), Tables 2–4), ∇ = C_B·L·B·T from the current draft, limits 0–50 % with `capped` (decision 5), "outside Kwon's range" for C_B outside 0.55–0.85, ballast below 0.75, Fn outside 0.05–0.30 or C_U ≤ 0 (decisions 8, 9); every result has the same keys and carries `model` and the label "estimated (Kwon 2008)"; profiles get `length_m`, `beam_m`, `load_condition`, `speed_loss_model` (validated in `rule_checker._check_profile`); `voyage.router_settings` passes the profile's `hull` to `routing.route`, every leg gets `loss_pct`, `v_eff_kn`, `capped`, `loss_model`, `loss_status` (estimated / outside_range / not_modelled / no_direction / no_forecast), `loss_label`; shown as "Speed loss (est.)" and "Speed through water (est.)" in the three legs tables, returned to the chat as estimates; leg times, ETAs and routes unchanged (step 3) | ✅ Done |
+
+*Last updated: end of step 49.*
 
 `experiments.py` doesn't change the diagrams. It imports `agent.py`, swaps the task, the system prompt
 or entries in `agent.TOOL_FUNCTIONS`, and redirects `write_report` to `reports/experiment_<scenario>.md`.
@@ -128,7 +130,7 @@ flowchart LR
     app["app.py<br/>FastAPI, 127.0.0.1:8000"]
     chat["chat.py<br/>topic gate + read-only<br/>tool loop + answer checks"]
     routing["routing.py<br/>0.5 km water grid, A*,<br/>depth + zone rules,<br/>km / nm / ETA / min depth<br/>(code only, no LLM)"]
-    windpkg["wind/apparent_wind.py<br/>heading, β, apparent wind per leg<br/>(pure functions)"]
+    windpkg["wind/apparent_wind.py: heading, β, apparent wind per leg<br/>wind/speed_loss.py: estimated speed loss (Kwon)<br/>(pure functions)"]
     land[("data/land_kiel_bay.geojson<br/>Natural Earth land")]
     emodnet(["EMODnet Bathymetry WCS<br/>DTM, CC BY 4.0"])
     overpass(["OpenStreetMap Overpass<br/>restricted areas, ODbL"])

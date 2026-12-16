@@ -1,7 +1,7 @@
 # Plan: wind resistance (`wind/` package)
 
-Status: **plan approved** (with decisions 1–7 below). **Step 1 built** (2026-12-15); steps 2–4
-not yet. Each step below is one build step; only the step that is asked for gets built.
+Status: **plan approved** (with decisions 1–10 below). **Steps 1 and 2 built** (2026-12-15);
+steps 3–4 not yet. Each step below is one build step; only the step that is asked for gets built.
 
 ## Goal
 
@@ -147,7 +147,28 @@ and the existing fields are unchanged.
 
 ---
 
-## Step 2: `speed_loss.py`: Kwon's speed loss
+## Step 2: `speed_loss.py`: Kwon's speed loss ✅ built
+
+**As built (2026-12-15), two deliberate differences from the text below:**
+- **One entry point, replaceable model:** `speed_loss()` is the only function the project calls.
+  It picks the model from `MODELS` by the profile's `speed_loss_model` (`kwon` now). Another model
+  later (wind drag + STAWAVE-2, measured ship data) is one function with the same arguments plus
+  one `MODELS` entry; ETA and routing code don't change.
+- **Always a result dict, never None:** every result has the same keys: `status` (`estimated`,
+  `outside_range`, `not_modelled`), `model` (`kwon` or `none`), `label` ("estimated (Kwon 2008)" or
+  the reason), `loss_pct`, `v_eff_kn`, `capped`, `reason` and `detail` (Fn, C_β, C_U, C_Form, ∇,
+  sector, Kwon's raw value). Where the text says "None with a reason", the result has
+  `status: outside_range`, `loss_pct: None` and the reason.
+- **Shown already in step 2** (asked for with this step): every leg gets `loss_pct`, `v_eff_kn`,
+  `capped`, `loss_model`, `loss_status` and `loss_label`.
+  - **`loss_status` values:** `estimated` / `outside_range` / `not_modelled` from the model, plus
+    `no_direction` (no wind direction, so no β) and `no_forecast` (after the end of the forecast).
+  - **Web:** the three legs tables show "Speed loss (est.)" and "Speed through water (est.)".
+  - **Chat:** `route_weather_tool()` returns the fields as estimates.
+  - **Not yet:** leg times, ETAs, routes and R-SPD-01 don't use them (step 3).
+- **How the hull reaches the legs:** `voyage.router_settings()` adds the profile's `hull` (model,
+  L, B, C_B, load condition). `routing.route(hull=…)` passes it with the route's `draft_m` to
+  `route_weather.legs_split()`.
 
 **What it computes.** Kwon (2008): the percentage of speed lost in wind and waves, from the
 Beaufort number BN, the weather direction β and the ship's form. The formulas and tables below
@@ -331,9 +352,9 @@ Legs after the end of the forecast keep V0 and are marked, as today (rule R-WX-0
 | `voyage.py` | `summarize()` uses the new ETA (candidate table and ranking stay code-only); `passage_plan()` waypoint ETAs come from the leg times instead of `dist / speed_kmh` |
 | `rule_checker.py` | R-WX-04 / R-CONT-01 read the leg times (no logic change: they already use `legs[-1]["time_utc"]`); the new rule below warns when a leg's loss was capped |
 | `rules/passage_rules.yaml` | a new rule **R-SPD-01** "Speed loss in wind (Kwon)", type `check`: **warn** when any leg's loss hit the 50 % cap (decision 5: "speed loss capped at 50 % on legs 4–6; Kwon's model is outside its range here, so the real ETA may be later"), pass otherwise, `not_modelled` for profiles without a model and when the vessel is outside Kwon's range (decisions 8 and 9: "outside Kwon's range: C_U ≤ 0 at Fn 0.15" or "Fn 0.32 is outside 0.05–0.30") |
-| `chat.py` | `route_weather_answer()`: arrival from the new ETA plus one code-built sentence, "head wind on legs 3–7 costs about 25 min"; for a profile without a model, the code-built sentence "Wind effect not modelled for this vessel." (decision 2); outside Kwon's range, "Wind effect not modelled for this vessel at this speed (outside Kwon's range)." (decisions 8 and 9); `route_weather_tool()` returns `loss_pct`, `v_eff_kn` and `capped` per leg |
+| `chat.py` | `route_weather_answer()`: arrival from the new ETA plus one code-built sentence, "head wind on legs 3–7 costs about 25 min"; for a profile without a model, the code-built sentence "Wind effect not modelled for this vessel." (decision 2); outside Kwon's range, "Wind effect not modelled for this vessel at this speed (outside Kwon's range)." (decisions 8 and 9). (`route_weather_tool()` already returns the loss fields per leg since step 2.) |
 | `agents/appraisal.py`, `agents/planner.py` | nothing to change: they read `eta_hours` / `eta_text` from the route |
-| `web/index.html` | legs table: speed through the water and loss %; the route summary shows "ETA … (calm: …)" |
+| `web/index.html` | the route summary shows "ETA … (calm: …)" (the legs tables already show the estimated loss % and speed through the water since step 2) |
 
 **Unit tests** (`test_wind.py`):
 - No wind (lookup returns wind 0): the ETA equals distance / speed exactly, as today.

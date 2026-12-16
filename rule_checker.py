@@ -343,7 +343,31 @@ def check_route(result: dict, air_draught_m: float = DEFAULT_AIR_DRAUGHT_M,
 # ---------------------------------------------------------------------------
 PROFILES_FILE = "vessel_profiles.yaml"
 PROFILE_FIELDS = ("label", "draft_m", "air_draught_m", "speed_kn", "wind_limit_bft", "gust_limit_bft",
-                  "waves_limit_m", "ukc_policy", "block_coefficient")
+                  "waves_limit_m", "ukc_policy", "block_coefficient", "length_m", "beam_m", "speed_loss_model")
+
+
+SPEED_LOSS_MODELS = ("kwon", "none")                # wind/speed_loss.py MODELS, plus "none"
+LOAD_CONDITIONS = ("laden", "ballast")
+
+
+def _check_profile(name: str, p: dict) -> None:
+    """RulebookError if a profile is incomplete or has an unknown value. The hull values for the
+    speed loss (docs/wind_resistance_plan.md step 2): length_m and beam_m > 0, speed_loss_model
+    kwon / none, load_condition laden / ballast (only checked for kwon; default laden)."""
+    missing = [f for f in PROFILE_FIELDS if p.get(f) is None]
+    if missing:
+        raise RulebookError(f"Vessel profile {name} lacks {missing}")
+    if p["ukc_policy"].get("type") not in ("fixed", "percent_of_draft"):
+        raise RulebookError(f"Vessel profile {name}: unknown UKC policy {p['ukc_policy']}")
+    for key in ("length_m", "beam_m"):
+        if not isinstance(p[key], (int, float)) or isinstance(p[key], bool) or p[key] <= 0:
+            raise RulebookError(f"Vessel profile {name}: {key} must be a positive number, not {p[key]!r}")
+    if p["speed_loss_model"] not in SPEED_LOSS_MODELS:
+        raise RulebookError(f"Vessel profile {name}: unknown speed_loss_model {p['speed_loss_model']!r}; "
+                            f"known: {list(SPEED_LOSS_MODELS)}")
+    if p["speed_loss_model"] == "kwon" and (p.get("load_condition") or "laden") not in LOAD_CONDITIONS:
+        raise RulebookError(f"Vessel profile {name}: unknown load_condition {p['load_condition']!r}; "
+                            f"known: {list(LOAD_CONDITIONS)}")
 
 
 @functools.lru_cache(maxsize=1)
@@ -355,11 +379,7 @@ def load_profiles() -> dict:
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     profiles = data.get("profiles") or {}
     for name, p in profiles.items():
-        missing = [f for f in PROFILE_FIELDS if p.get(f) is None]
-        if missing:
-            raise RulebookError(f"Vessel profile {name} lacks {missing}")
-        if p["ukc_policy"].get("type") not in ("fixed", "percent_of_draft"):
-            raise RulebookError(f"Vessel profile {name}: unknown UKC policy {p['ukc_policy']}")
+        _check_profile(name, p)
     if data.get("default") not in profiles:
         raise RulebookError("vessel_profiles.yaml: 'default' must name a profile")
     return {"profiles": profiles, "default": data["default"]}
@@ -383,4 +403,7 @@ def profile_settings(name: str) -> dict:
             "margin_m": ukc_margin(p["ukc_policy"], p["draft_m"]), "air_draught_m": p["air_draught_m"],
             "speed_kn": p["speed_kn"], "wind_limit_bft": p["wind_limit_bft"], "gust_limit_bft": p["gust_limit_bft"],
             "waves_limit_m": p["waves_limit_m"], "block_coefficient": p["block_coefficient"], "dwt": p.get("dwt"),
-            "ukc_policy": p["ukc_policy"], "squat_in_router": bool(p.get("squat_in_router"))}
+            "ukc_policy": p["ukc_policy"], "squat_in_router": bool(p.get("squat_in_router")),
+            # the hull for the speed-loss estimate (wind/speed_loss.py); load_condition only for kwon
+            "length_m": p["length_m"], "beam_m": p["beam_m"], "speed_loss_model": p["speed_loss_model"],
+            "load_condition": (p.get("load_condition") or "laden") if p["speed_loss_model"] == "kwon" else None}

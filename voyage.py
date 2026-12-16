@@ -23,6 +23,7 @@ from xml.sax.saxutils import escape
 import numpy as np
 import pandas as pd
 
+import route_weather
 import routing
 import rule_checker
 import tools
@@ -70,13 +71,26 @@ def squat_m(profile: str | None, speed_kn: float) -> float:
     return round(p["block_coefficient"] * speed_kn ** 2 / 100, 2) if p["squat_in_router"] else 0.0
 
 
+def hull_args(profile: str | None) -> dict | None:
+    """The profile's hull for the speed-loss estimate (wind/speed_loss.py): model, L, B, C_B,
+    load condition. None without a profile. The draft and speed come from the route settings."""
+    if not profile:
+        return None
+    p = rule_checker.profile_settings(profile)
+    return {k: p[k] for k in ("speed_loss_model", "length_m", "beam_m", "block_coefficient", "load_condition")}
+
+
 def router_settings(settings: dict) -> dict:
     """The Route tab's settings as routing.route() takes them: without the rule-only settings
-    (air draught, gust limit, profile) and the agents' departure window, plus the profile's squat allowance (squat_m)."""
+    (air draught, gust limit, profile) and the agents' departure window, plus the profile's squat
+    allowance (squat_m) and hull (for the estimated speed loss per leg; the ETA does not use it)."""
     out = {k: v for k, v in settings.items() if k not in RULE_KEYS + PLANNING_KEYS}
     squat = squat_m(settings.get("profile"), float(settings.get("speed_kn") or routing.DEFAULT_SPEED_KN))
     if squat:
         out["squat_m"] = squat
+    hull = hull_args(settings.get("profile"))
+    if hull:
+        out["hull"] = hull
     return out
 
 
@@ -358,6 +372,8 @@ def passage_plan(from_lat, from_lon, to_lat, to_lon, kind: str, settings: dict) 
                                          "gust_bft", "waves_m", "status")},
                      # the wind relative to the boat (wind/apparent_wind.py, computed in code)
                      **{k: g.get(k) for k in ("wind_dir_deg", "beta_deg", "v_rel_ms", "relative_wind")},
+                     # the ESTIMATED speed loss (wind/speed_loss.py, computed in code; not in the ETA yet)
+                     **{k: g.get(k) for k in route_weather.LOSS_FIELDS},
                      "min_ukc_m": round(min_depth - draft, 1), "port_of_refuge": port,
                      "port_of_refuge_nm": round(port_km / routing.KM_PER_NM, 1)})
     rc = r["rule_check"]

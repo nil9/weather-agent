@@ -1309,8 +1309,10 @@ def route(from_lat: float, from_lon: float, to_lat: float, to_lon: float,
           alternative: bool = True, weather: str = "off", wind_limit_bft: int = None,
           waves_limit_m: float = None, rough_penalty: float = None, wind_farms: str = "block",
           turbine_radius_m: float = TURBINE_RADIUS_M, squat_m: float = 0.0,
-          avoid_paths: list | None = None, avoid_penalty: float = 0.0) -> dict:
+          avoid_paths: list | None = None, avoid_penalty: float = 0.0, hull: dict | None = None) -> dict:
     """The cheapest water route between two points. Raises RouteError with a clear message.
+    hull: the vessel profile's hull (voyage.hull_args) for the ESTIMATED speed loss per leg
+    (wind/speed_loss.py); shown only, the ETA stays distance / speed (wind plan step 2).
     avoid_paths / avoid_penalty: steps near these routes cost avoid_penalty x their length extra
     (alternative corridors; every rule still applies, it is a cost, not a block).
     terms=None: the phase 2 rules from the settings (depth, zones, buffers, narrow passages),
@@ -1364,7 +1366,8 @@ def route(from_lat: float, from_lon: float, to_lat: float, to_lon: float,
         try:
             if weather == "aware":
                 field = rw.get_field(rw.corridor_points(shortest_path, ends))
-                shortest_legs, shortest_beyond = rw.legs_split(shortest_path, dep, speed_kn, field, **limits)
+                shortest_legs, shortest_beyond = rw.legs_split(shortest_path, dep, speed_kn, field, **limits,
+                                                               hull=hull, draft_m=draft_m)
                 rough = _rough_squares(plan, start, field, dep, speed_kn, limits)
                 if rough.any() and start != goal:
                     graph = _with_rough_penalty(plan, rough, ROUGH_PENALTY if rough_penalty is None else rough_penalty)
@@ -1378,7 +1381,7 @@ def route(from_lat: float, from_lon: float, to_lat: float, to_lon: float,
             path_now = [_lat_lon(p) for p in points]
             if field is None:
                 field = rw.get_field([(lat, lon) for lat, lon in _leg_midpoints(path_now)])
-            legs, beyond = rw.legs_split(path_now, dep, speed_kn, field, **limits)
+            legs, beyond = rw.legs_split(path_now, dep, speed_kn, field, **limits, hull=hull, draft_m=draft_m)
         except rw.RouteWeatherError as exc:
             raise RouteError(str(exc)) from exc
         # Legs after the end of the forecast have no weather ("no_forecast_legs"): the route is
@@ -1575,7 +1578,8 @@ def explain(from_lat: float, from_lon: float, to_lat: float, to_lon: float,
             passage_zone_buffer_m: float = PASSAGE_ZONE_BUFFER_M, penalty_factor: float = ZONE_PENALTY,
             weather: str = "off", departure=None, wind_limit_bft: int = None, waves_limit_m: float = None,
             rough_penalty: float = None, wind_farms: str = "block", turbine_radius_m: float = TURBINE_RADIUS_M,
-            squat_m: float = 0.0, avoid_paths: list | None = None, avoid_penalty: float = 0.0) -> dict:
+            squat_m: float = 0.0, avoid_paths: list | None = None, avoid_penalty: float = 0.0,
+            hull: dict | None = None) -> dict:
     """The route plus a detour breakdown, all computed in code: the same trip with the rules
     added one by one (land only -> + depth -> + zones -> + buffers). Steps within +-NOISE_KM
     are shown as "≈ 0 km (grid rounding)"; adding a rule can't really make a route shorter."""
@@ -1597,7 +1601,7 @@ def explain(from_lat: float, from_lon: float, to_lat: float, to_lon: float,
     common = dict(draft_m=draft_m, margin_m=margin_m, zones=zones, wind_farms=wind_farms,
                   turbine_radius_m=turbine_radius_m)
     wx = dict(departure=departure, wind_limit_bft=wind_limit_bft, waves_limit_m=waves_limit_m,
-              rough_penalty=rough_penalty)
+              rough_penalty=rough_penalty, hull=hull)       # hull: only the estimated loss on the legs
     final = route(from_lat, from_lon, to_lat, to_lon, speed_kn, cell_km, rules=full, weather=weather, **wx, **common,
                   avoid_paths=avoid_paths, avoid_penalty=avoid_penalty)
     corridor = bool(avoid_paths and avoid_penalty)

@@ -27,6 +27,7 @@ from pathlib import Path
 
 import chat
 import clock
+import route_weather as rw
 import routing
 import tools
 
@@ -963,6 +964,16 @@ def test_code(cases) -> int:
                                                                               "relative_wind")) for g in rw_info["legs"]))
     check("the Details table (route_legs_table) has them too",
           all({"wind_dir_deg", "beta_deg", "v_rel_ms", "relative_wind"} <= set(g) for g in chat.route_legs_table(rw_info)))
+    # Estimated speed loss (wind resistance step 2): computed in code, always called an estimate
+    check("route_weather_tool: every leg has loss_pct, v_eff_kn, capped, loss_model, loss_status, loss_label",
+          all(set(rw.LOSS_FIELDS) <= set(g) for g in rw_info["legs"]) and "ESTIMATES" in rw_info["speed_loss_note"])
+    co_info = json.loads(chat.route_weather_tool({**ROUTE, "profile": "coaster", "speed_kn": 10, "draft_m": 5.5})())
+    check(f"... with the coaster: model 'kwon', estimated ({[g['loss_pct'] for g in co_info['legs']][:4]} ...)",
+          co_info["legs"] and all(g["loss_model"] == "kwon" and g["loss_status"] in ("estimated", "outside_range")
+                                  for g in co_info["legs"] if g["beta_deg"] is not None))
+    check("the Details table has the loss fields too, and the page labels them 'est.' with the note",
+          all(set(rw.LOSS_FIELDS) <= set(g) for g in chat.route_legs_table(rw_info))
+          and PAGE.count('"Speed loss (est.)", "Speed through water (est.)"') == 3 and "SPEED_LOSS_NOTE" in PAGE)
     check("page: the three leg tables show Wind from, Relative wind and Apparent wind",
           PAGE.count('"Wind from", "Relative wind", "Apparent wind"') == 3 and "function relativeWind(g)" in PAGE)
     check("repeated sentences removed, line breaks kept",
