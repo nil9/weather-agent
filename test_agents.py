@@ -457,6 +457,10 @@ for text in ("C1 passes R-WX-01.", "C1 passes the R-WX-01 rule.", "C1 has no war
     check(f"false pass claim still refused: '{text}'", any("C1 fails R-WX-01, it does not pass it" in x for x in p_), p_)
 p_ = explainer.claim_problems("C1 avoids R-WX-01.", all_fail)
 check("false avoid claim still refused: 'C1 avoids R-WX-01.'", any("C1 does not avoid R-WX-01" in x for x in p_), p_)
+# Live runs 20261216-1336..1339: "critical" without a rule id, then "no other warnings" (C1 had one).
+check("explainer prompt: name the rule id with 'critical' / 'crucial'; never 'no other warnings/fails'",
+      "If you use a word like critical, crucial or serious, name the rule id in that same sentence" in explainer.SYSTEM
+      and "Never write \"no other warnings\" or \"no other fails\"" in explainer.SYSTEM)
 ranking = orchestrator.ranking_sentence(bug)
 check(f"why C1 wins is written by code ({ranking})",
       ranking.startswith("Recommended: C1 (shortest, +0 h), the best candidate for the requested departure.")

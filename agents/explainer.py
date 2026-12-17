@@ -44,6 +44,10 @@ Write the recommendation for the skipper:
 - Every candidate lists its rules by status: fails, warnings, passed. Use evaluative words
   (exceeds, insufficient, too rough, too shallow, above the limit, critical ...) ONLY for a rule
   that is in that candidate's fails or warnings; otherwise state the value neutrally.
+- If you use a word like critical, crucial or serious, name the rule id in that same sentence
+  (e.g. "the critical rule R-WX-01").
+- Never write "no other warnings" or "no other fails": list the candidate's warnings and fails
+  exactly as given in the input.
 - cited_rules: the rule ids you cite in the explanation (at least one).
 You may call get_rule to look up what a rule checks. Use only numbers from the input or tool
 results; never compute. Never write "safe route", "safe passage", "ensures" or "guarantee":
