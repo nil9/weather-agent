@@ -18,12 +18,14 @@ import re
 import time
 from datetime import date, timedelta
 
+import pandas as pd
 from openai import APIError, APITimeoutError
 
 import agent
 import clock
 import route_weather as rw
 import routing
+import rule_checker
 import voyage
 import tools
 
@@ -628,7 +630,8 @@ def route_weather_answer(info: dict, question: str = "") -> str:
         return "No legs: the route has no length."
     intent = route_weather_intent(question)
     first = route_direct_sentence(intent, question, info)
-    dep, arr = info["departure_utc"], legs[-1]["time_utc"]
+    estimated = info.get("eta_basis") == "estimated"
+    dep, arr = info["departure_utc"], (info["arrival_utc"] if estimated else legs[-1]["time_utc"])
     rough_legs = [g for g in legs if g["status"] == "red"]
     w = info["worst"]
     # Each fact once: the summary leaves out what the direct sentence already says.
@@ -640,7 +643,7 @@ def route_weather_answer(info: dict, question: str = "") -> str:
                "summary": {"rough"}}[intent]
     limits = f"Beaufort {lim['wind_limit_bft']}, waves {lim['waves_limit_m']:g} m"
     summary = (f"Along your route: departure {nice_date(dep[:10])} {_time(dep)} UTC at {info['speed_knots']:g} knots, "
-               f"arrival about {_time(arr)} UTC")
+               f"arrival about {_time(arr)} UTC" + (" (est.)" if estimated else ""))
     if "rough" not in covered:
         summary += f"; {len(rough_legs)} of {len(legs)} legs above your limits ({limits})"
     elif "limits" not in covered:
@@ -648,6 +651,12 @@ def route_weather_answer(info: dict, question: str = "") -> str:
     if "worst" not in covered:
         summary += f"; worst: leg {w['leg']} at {_time(w['time_utc'])} UTC, {_wind(w)}{_waves(w)}"
     parts = [first, summary + "."]
+    wind_sentence = wind_effect_sentence(info)
+    if wind_sentence:
+        parts.append(wind_sentence)
+    fastest = fastest_sentence(info)
+    if fastest:
+        parts.append(fastest)
     if beyond:
         parts.append(f"No forecast for the last {len(beyond)} legs (legs {beyond[0]['leg']}–{beyond[-1]['leg']}, "
                      f"from {_time(beyond[0]['time_utc'])} UTC): the forecast ends "
@@ -659,9 +668,40 @@ def route_weather_answer(info: dict, question: str = "") -> str:
     return without_repeats(" ".join(parts))
 
 
+def wind_effect_sentence(info: dict) -> str | None:
+    """The wind's effect on the ETA in one code-built sentence, numbers only from the tool
+    (get_route_weather): "Estimated wind delay: about 25 min (mostly head wind, legs 3–7)." or why
+    it is not modelled. None when the tool has no ETA basis (older callers)."""
+    if "eta_basis" not in info:
+        return None
+    legs = info["legs"]
+    if info["eta_basis"] != "estimated":
+        statuses = {g.get("loss_status") for g in legs}
+        if "outside_range" in statuses and "not_modelled" not in statuses:
+            return "Wind effect not modelled for this vessel at this speed (outside Kwon's range)."
+        if "not_modelled" in statuses or not info.get("profile"):
+            return "Wind effect not modelled for this vessel."
+        return "Wind effect not estimated: " + (info.get("eta_basis_reason") or "no estimate") + "."
+    delay = info["wind_delay_min"]
+    slow = [g for g in legs if (g.get("extra_min") or 0) >= 1]
+    if delay < 1 or not slow:
+        text = "Estimated wind delay: under 1 min."
+    else:
+        labels = [g.get("relative_wind") for g in slow if g.get("relative_wind")]
+        most = max(set(labels), key=labels.count) if labels else None
+        where = (f"mostly {most} wind, " if most else "") + ("legs " if len(slow) > 1 else "leg ") + rule_checker._leg_ranges([g["leg"] for g in slow])
+        text = f"Estimated wind delay: about {delay:.0f} min ({where})."
+    capped = [g["leg"] for g in legs if g.get("capped")]
+    if capped:
+        text += (f" Speed loss capped at 50 % on leg{'s' if len(capped) > 1 else ''} "
+                 f"{rule_checker._leg_ranges(capped)}, so the real ETA may be later.")
+    return text
+
+
 def route_legs_table(info: dict) -> list[dict]:
     """The legs for the Details table on the page (time, place, wind, gusts, waves, status)."""
-    return [{k: g.get(k) for k in ("leg", "time_utc", "lat", "lon", "wind_bft", "gust_bft", "waves_m", "status")}
+    return [{k: g.get(k) for k in ("leg", "time_utc", "lat", "lon", "wind_bft", "gust_bft", "waves_m", "status",
+                                   "wind_dir_deg", "beta_deg", "v_rel_ms", "relative_wind", *rw.LOSS_FIELDS)}
             for g in info["legs"]]
 
 
@@ -737,6 +777,8 @@ def rules_answer(report: dict) -> str:
     if warns:
         parts.append(f"Warnings ({len(warns)}): " + "; ".join(_rule_text(r) for r in warns) + ".")
     parts.append(f"{report['counts']['pass']} rules pass. Not modelled, so not checked ({len(nm)}): {', '.join(nm)}.")
+    if report.get("timing_note"):
+        parts.append(report["timing_note"])
     return " ".join(parts)
 
 
@@ -849,6 +891,12 @@ def routing_args(route: dict, func=None) -> dict:
     return {k: v for k, v in voyage.router_settings(route).items() if k in names}
 
 
+SPEED_LOSS_NOTE = ("loss_pct and v_eff_kn are ESTIMATES from the vessel's speed-loss model (loss_model, "
+                   "e.g. 'kwon': Kwon 2008); with eta_basis 'estimated' the ETA (eta_text, arrival_utc) includes "
+                   "them and is an ESTIMATE too, calm_eta_text is the ETA without wind, wind_delay_min the "
+                   "difference (null when the wind effect is not modelled)")
+
+
 def route_weather_tool(route: dict, departure: str | None = None):
     """The read-only route-weather tool, bound to the planned route (weather at each leg's
     passing time, computed in code). `departure` overrides the route's departure time
@@ -858,8 +906,21 @@ def route_weather_tool(route: dict, departure: str | None = None):
                              else "show", **({"departure": departure} if departure else {})})
         w = r["weather"]
         return {"departure_utc": w["departure_utc"], "speed_knots": r["speed_kn"], "variant": w["variant"],
-                "legs": [{k: g[k] for k in ("leg", "from_km", "to_km", "time_utc", "lat", "lon", "wind_ms", "wind_bft",
-                                            "gust_ms", "gust_bft", "waves_m", "status")} for g in w["legs"]],
+                "legs": [{k: g.get(k) for k in ("leg", "from_km", "to_km", "time_utc", "lat", "lon", "wind_ms", "wind_bft",
+                                                "gust_ms", "gust_bft", "waves_m", "status", "wind_dir_deg",
+                                                "beta_deg", "v_rel_ms", "relative_wind", *rw.LOSS_FIELDS,
+                                                "duration_h", "timing", "extra_min")}
+                         for g in w["legs"]],
+                "speed_loss_note": SPEED_LOSS_NOTE,
+                # the wind-adjusted ETA (wind/eta.py, an ESTIMATE) and the calm one, computed in code
+                "eta_hours": r["eta_hours"], "eta_text": r["eta_text"], "calm_eta_hours": r["calm_eta_hours"],
+                "calm_eta_text": routing.eta_text(r["calm_eta_hours"]), "wind_delay_min": r["wind_delay_min"],
+                "eta_basis": r["eta_basis"], "eta_basis_reason": r["eta_basis_reason"],
+                "arrival_utc": (routing._departure(w["departure_utc"])
+                                + pd.Timedelta(hours=r["eta_hours"])).strftime("%Y-%m-%dT%H:%MZ"),
+                "profile": route.get("profile"),
+                # the fastest route (wind plan step 4, developer flag): only when that search ran
+                **({"route_mode": r["route_mode"], "fastest": w["fastest"]} if "route_mode" in r else {}),
                 "worst": w["worst"], "rough_legs": w["rough_legs"], "limits": w["limits"],
                 "no_forecast_legs": [{k: g[k] for k in ("leg", "time_utc", "lat", "lon")}
                                      for g in w.get("no_forecast_legs") or []],
@@ -872,7 +933,40 @@ ROUTE_WEATHER_SPEC = tools._spec(
     ROUTE_WEATHER_TOOL,
     "Weather along the planned route: for each leg the time the boat passes it and the forecast "
     "for that place and hour (wind in Beaufort, gusts, waves), the strongest leg and the legs above "
-    "the limits. Use it for every question about the weather or conditions along the route.")
+    "the limits. Per leg also the wind relative to the boat, computed in code: wind_dir_deg (where "
+    "the wind comes from), beta_deg (true-wind angle to the bow: 0 = head wind, 180 = from astern), "
+    "v_rel_ms (apparent wind the moving boat feels) and relative_wind (head / bow / beam / quarter / "
+    "tail). Per leg also the ESTIMATED speed loss, computed in code: loss_pct (% of speed lost in "
+    "wind and waves), v_eff_kn (estimated speed through the water), capped (the 50 % cap was hit), "
+    "loss_model (e.g. kwon), loss_status (estimated / outside_range / not_modelled / no_direction) "
+    "and loss_label (the reason when there is no estimate). The ETA (eta_text, arrival_utc) includes the "
+    "estimated loss when eta_basis is 'estimated'; calm_eta_text is the ETA without wind and wind_delay_min "
+    "the difference. Always call these values estimates; never compute or change times. Explain these values; never compute them. Use it for every "
+    "question about the weather or conditions along the route. Not for depth, zones, distance or the "
+    "detour: those come from get_route_explanation.")
+
+
+def fastest_sentence(info: dict) -> str | None:
+    """Why the route is the fastest one (wind plan step 4), in one code-built sentence with the
+    tool's numbers only: "Fastest route (est.): 12 km longer, but avoids head wind on the shortest
+    route and arrives about 18 min earlier." None when the fastest search did not run."""
+    mode, f = info.get("route_mode"), info.get("fastest")
+    if not mode or not f:
+        return None
+    if mode != "fastest":
+        text = (f"Fastest-route search (est.): no route at least {routing.FASTEST_MIN_GAIN_MIN:g} min "
+                "faster than this one.")
+    else:
+        extra = f["extra_km"]
+        avoids = f"avoids {f['avoided_wind']} wind on the shortest route and " if f.get("avoided_wind") else ""
+        if extra >= 0.1:
+            text = f"Fastest route (est.): {extra:g} km longer, but {avoids}arrives about {f['saves_min']:.0f} min earlier."
+        else:
+            text = f"Fastest route (est.): about the same length, {avoids}arrives about {f['saves_min']:.0f} min earlier."
+    if f.get("corridor_limited"):
+        text += (f" The search was limited to {f['corridor_km']:g} km around the shortest route; a faster route "
+                 "further away may exist.")
+    return text
 
 
 def why_route_answer(facts: dict) -> str:
@@ -880,6 +974,9 @@ def why_route_answer(facts: dict) -> str:
     the main reason, every step with a real extra (> NOISE_KM), a narrow-passage warning,
     minimum depth, distance and ETA, then "Not for navigation."."""
     parts = [facts["main_reason_sentence"]]
+    fastest = fastest_sentence(facts)
+    if fastest:
+        parts.append(fastest)
     steps = [row for row in facts["detour_breakdown"][1:]
              if row["extra_km_from_this_step"] is not None and row["extra_km_from_this_step"] >= routing.NOISE_KM]
     if steps:
@@ -1479,6 +1576,9 @@ def route_tool(route: dict):
             "main_reason_sentence": e["main_reason_sentence"],
             "zones_of_the_largest_detour_step": e["main_zones"],
             "note": e["note"],
+            # the fastest route (wind plan step 4, developer flag): only when that search ran
+            **({"route_mode": e["route"]["route_mode"], "fastest": e["route"]["weather"]["fastest"]}
+               if "route_mode" in e["route"] else {}),
         }
     return tools._as_json(get_route_explanation)
 

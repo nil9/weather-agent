@@ -10,6 +10,13 @@
 # squat_in_router: the router adds the squat (Barrass, block coefficient and the route's speed)
 #   to the required depth: draft + squat + margin. Off for the small sailboat (slow, light hull:
 #   the old default routes stay the same).
+# Speed loss in wind and waves (wind/speed_loss.py, docs/wind_resistance_plan.md step 2):
+#   speed_loss_model: kwon (Kwon 2008, tables from the JMSE 2025 paper) or none (no estimate:
+#     "Wind effect not modelled for this vessel."; the sailboat and motor yacht are outside
+#     Kwon's C_B range 0.55-0.85).
+#   length_m (L, length between perpendiculars) and beam_m (B), in metres. The displacement
+#     ∇ = C_B · L · B · T is computed in code from the CURRENT draft T (the Route tab's draft).
+#   load_condition: laden or ballast, picks Kwon's table rows; only used with kwon (default laden).
 # Values are typical examples for learning, not data of a real vessel.
 
 profiles:
@@ -25,6 +32,9 @@ profiles:
     block_coefficient: 0.40
     dwt: null
     squat_in_router: false
+    length_m: 10
+    beam_m: 3.3
+    speed_loss_model: none
 
   motor_yacht:
     label: Motor yacht
@@ -38,12 +48,15 @@ profiles:
     block_coefficient: 0.45
     dwt: null
     squat_in_router: true
+    length_m: 14
+    beam_m: 4.2
+    speed_loss_model: none
 
   coaster:
     label: Coaster (small cargo ship)
     draft_m: 5.5
     air_draught_m: 28
-    speed_kn: 11
+    speed_kn: 10            # inside Kwon's speed-loss range with C_U clearly > 0 (docs/wind_resistance_plan.md, decision 10)
     wind_limit_bft: 8
     gust_limit_bft: 10
     waves_limit_m: 4.0
@@ -51,12 +64,16 @@ profiles:
     block_coefficient: 0.75
     dwt: 4500
     squat_in_router: true
+    length_m: 88
+    beam_m: 13.5
+    load_condition: laden
+    speed_loss_model: kwon
 
   large_ship:
     label: Large ship (tanker / bulk carrier)
     draft_m: 12.5
     air_draught_m: 50
-    speed_kn: 14
+    speed_kn: 13            # inside Kwon's speed-loss range with C_U clearly > 0 (docs/wind_resistance_plan.md, decision 10)
     wind_limit_bft: 9
     gust_limit_bft: 11
     waves_limit_m: 6.0
@@ -64,5 +81,9 @@ profiles:
     block_coefficient: 0.82
     dwt: 75000
     squat_in_router: true
+    length_m: 225
+    beam_m: 32.3
+    load_condition: laden
+    speed_loss_model: kwon
 
 default: small_sailboat

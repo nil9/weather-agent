@@ -46,6 +46,7 @@ python app.py
 python download_routing_data.py
 python test_routing.py
 python test_route_weather.py                 # weather along the route (offline fixture)
+python test_wind.py                          # wind/ package: apparent wind, speed loss, ETA, time routing (pure)
 python test_voyage.py                        # rulebook, rule check, profiles, candidates, passage plan
 
 # 7. Optional: real observations instead of the dummy data (internet needed, no API key)
@@ -121,6 +122,24 @@ coloured green / yellow / red ("too rough" above Bft 6 or 1.5 m waves, adjustabl
 If the trip runs past the end of the forecast, the route is still given: the legs after the end are
 listed as "no forecast" (grey dashed on the map), in the panel and in the passage plan, and rule
 R-WX-04 warns.
+Each leg also shows the **wind relative to the boat**, computed in code (`wind/apparent_wind.py`,
+pure functions): **wind from** (where the wind comes from; real data: Open-Meteo
+`wind_direction_10m`; dummy data: the u / v wind components forecast with Holt-Winters), the angle
+**β** between the course and the wind (0° = head wind, 180° = from astern) with a label (head / bow /
+beam / quarter / tail), and the **apparent wind** the moving boat feels. For the coaster and the
+large ship each leg also shows the **estimated speed loss** and speed through the water
+(`wind/speed_loss.py`, Kwon 2008 with the tables of the JMSE 2025 paper; "outside Kwon's range" or
+"not modelled" where the method doesn't apply). With it, the leg times and the **ETA (est.)** are
+wind-adjusted (`wind/eta.py`: each leg starts when the one before ends and takes the weather of
+that time); the route summary shows "ETA … (est.) · calm: … · wind delay … min", rule R-SPD-01 warns
+when the loss had to be capped at 50 %, and the chat adds one sentence such as "Estimated wind
+delay: about 42 min (mostly quarter wind, legs 1–7, 10–15)." Routes are still chosen by distance,
+unless the developer setting **`WEATHER_TIME_ROUTING=1`** is set (off by default, no Route-tab switch
+yet): then, with weather on and a vessel whose speed loss is estimated, `wind/time_routing.py`
+searches the **fastest** route (travel time with the weather at the arrival time, within 5 km of the
+shortest route, every depth / zone / buffer rule kept); it replaces the usual route only if it is at
+least 1 min faster (est.), and the chat explains it in one sentence such as "Fastest route (est.):
+12 km longer, but avoids head wind on the shortest route and arrives about 18 min earlier."
 In the Ask tab, questions about the weather along the route are answered in code (no LLM). The first
 sentence answers the question itself: "Will there be a storm along the way?" → "No storm expected:
 strongest is Beaufort 5 (gusts Beaufort 6) at 15:39 UTC on leg 3." (storm = Beaufort 10+, gale = 8+,

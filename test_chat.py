@@ -27,6 +27,7 @@ from pathlib import Path
 
 import chat
 import clock
+import route_weather as rw
 import routing
 import tools
 
@@ -956,6 +957,74 @@ def test_code(cases) -> int:
     log_path.write_text(before, encoding="utf-8")            # the test leaves no entry behind
     check("page: a response that isn't JSON gives a readable message (readJson), the chat uses it",
           "async function readJson(r)" in PAGE and "can't read" in PAGE and "await r.json()" not in PAGE)
+    # Wind relative to the boat (wind resistance step 1): computed in code, returned by the tool
+    rw_info = json.loads(chat.route_weather_tool(ROUTE)())
+    check("route_weather_tool: every leg has wind_dir_deg, beta_deg, v_rel_ms and relative_wind (computed in code)",
+          rw_info["legs"] and all(all(k in g and g[k] is not None for k in ("wind_dir_deg", "beta_deg", "v_rel_ms",
+                                                                              "relative_wind")) for g in rw_info["legs"]))
+    check("the Details table (route_legs_table) has them too",
+          all({"wind_dir_deg", "beta_deg", "v_rel_ms", "relative_wind"} <= set(g) for g in chat.route_legs_table(rw_info)))
+    # Estimated speed loss (wind resistance step 2): computed in code, always called an estimate
+    check("route_weather_tool: every leg has loss_pct, v_eff_kn, capped, loss_model, loss_status, loss_label",
+          all(set(rw.LOSS_FIELDS) <= set(g) for g in rw_info["legs"]) and "ESTIMATES" in rw_info["speed_loss_note"])
+    co_info = json.loads(chat.route_weather_tool({**ROUTE, "profile": "coaster", "speed_kn": 10, "draft_m": 5.5})())
+    check(f"... with the coaster: model 'kwon', estimated ({[g['loss_pct'] for g in co_info['legs']][:4]} ...)",
+          co_info["legs"] and all(g["loss_model"] == "kwon" and g["loss_status"] in ("estimated", "outside_range")
+                                  for g in co_info["legs"] if g["beta_deg"] is not None))
+    check("the Details table has the loss fields too, and the page labels them 'est.' with the note",
+          all(set(rw.LOSS_FIELDS) <= set(g) for g in chat.route_legs_table(rw_info))
+          and PAGE.count('"Speed loss (est.)", "Speed through water (est.)"') == 3 and "SPEED_LOSS_NOTE" in PAGE)
+    # Wind-adjusted ETA (wind resistance step 3): code-built sentence, numbers from the tool only
+    check(f"route_weather_tool with the coaster: eta_basis estimated, ETA {co_info['eta_text']} (calm "
+          f"{co_info['calm_eta_text']}), wind delay {co_info['wind_delay_min']} min",
+          co_info["eta_basis"] == "estimated" and co_info["wind_delay_min"] is not None
+          and co_info["eta_hours"] >= co_info["calm_eta_hours"] and bool(co_info["arrival_utc"]))
+    sent = chat.wind_effect_sentence(co_info)
+    allowed = ({str(round(co_info["wind_delay_min"]))} | {str(g["leg"]) for g in co_info["legs"]} | {"1", "50"})
+    nums = set(re.findall(r"\d+", sent))
+    check(f"the delay sentence uses only numbers from the tool: {sent!r}",
+          sent.startswith("Estimated wind delay:") and nums <= allowed, nums - allowed)
+    ans = chat.route_weather_answer(co_info, "is my route safe?")
+    check("the route-weather answer has the sentence and labels the arrival (est.)", sent in ans and "(est.)" in ans)
+    for prof, speed, draft in (("small_sailboat", 6, 2.0), ("motor_yacht", 15, 1.5)):
+        p_info = json.loads(chat.route_weather_tool({**ROUTE, "profile": prof, "speed_kn": speed, "draft_m": draft})())
+        check(f"{prof}: 'Wind effect not modelled for this vessel.', wind delay None, ETA = calm",
+              chat.wind_effect_sentence(p_info) == "Wind effect not modelled for this vessel."
+              and "Wind effect not modelled for this vessel." in chat.route_weather_answer(p_info)
+              and p_info["wind_delay_min"] is None and p_info["eta_hours"] == p_info["calm_eta_hours"])
+    out_info = {**co_info, "eta_basis": "calm", "wind_delay_min": None,
+                "legs": [{**g, "loss_status": "outside_range"} for g in co_info["legs"]]}
+    check("outside Kwon's range: '... at this speed (outside Kwon's range).'",
+          chat.wind_effect_sentence(out_info) == "Wind effect not modelled for this vessel at this speed (outside Kwon's range).")
+    # Fastest route (wind plan step 4, developer flag): one code-built sentence, tool numbers only
+    fast_info = {"route_mode": "fastest", "fastest": {"saves_min": 18.4, "extra_km": 12.3, "avoided_wind": "head",
+                                                      "corridor_limited": False, "corridor_km": 5.0}}
+    fsent = chat.fastest_sentence(fast_info)
+    fnums = set(re.findall(r"\d+(?:\.\d+)?", fsent))
+    check(f"fastest sentence, numbers from the tool only: {fsent!r}",
+          fsent == "Fastest route (est.): 12.3 km longer, but avoids head wind on the shortest route and arrives "
+                   "about 18 min earlier." and fnums <= {"12.3", "18"}, fnums)
+    same = chat.fastest_sentence({"route_mode": "fastest", "fastest": {**fast_info["fastest"], "extra_km": 0.04,
+                                                                       "avoided_wind": None, "corridor_limited": True}})
+    check(f"... about the same length, no wind label, corridor note: {same!r}",
+          same.startswith("Fastest route (est.): about the same length, arrives about 18 min earlier.")
+          and "limited to 5 km around the shortest route" in same)
+    check("... no faster route: says so; the search did not run (no route_mode, e.g. the sailboat): no sentence",
+          chat.fastest_sentence({"route_mode": "shortest", "fastest": fast_info["fastest"]}).startswith(
+              "Fastest-route search (est.): no route at least 1 min faster")
+          and chat.fastest_sentence(p_info) is None and "route_mode" not in p_info and "fastest" not in p_info)
+    check("... the route-weather and why-route answers include it",
+          fsent in chat.route_weather_answer({**co_info, **fast_info})
+          and fsent in chat.why_route_answer({**json.loads(chat.route_tool(chat.with_candidate(ROUTE))()), **fast_info}))
+    desc = chat.ROUTE_WEATHER_SPEC["function"]["description"]
+    check("the route-weather tool spec marks its boundary (depth / zones / distance / detour -> "
+          "get_route_explanation) and keeps the estimate wording",
+          "Not for depth, zones, distance or the detour: those come from get_route_explanation." in desc
+          and "Always call these values estimates; never compute or change times." in desc)
+    check("page: the route summary shows 'ETA … (est.) · calm: … · wind delay … min'",
+          "(est.) · calm: ${etaText(r.calm_eta_hours)} · wind delay" in PAGE and "function estEta(" in PAGE)
+    check("page: the three leg tables show Wind from, Relative wind and Apparent wind",
+          PAGE.count('"Wind from", "Relative wind", "Apparent wind"') == 3 and "function relativeWind(g)" in PAGE)
     check("repeated sentences removed, line breaks kept",
           chat.without_repeats("A. B.\n- R-1 x.\nA. C. Not for navigation. Not for navigation.")
           == "A. B.\n- R-1 x.\nC. Not for navigation.")

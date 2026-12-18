@@ -190,6 +190,36 @@ def _forecast_station_hourly_cached(source: str, station: str, days: int, mtime:
     return fc
 
 
+def _direction_from_uv(u, v):
+    """Wind direction (where it comes FROM, 0-360°) from the u (east) / v (north) components
+    of the wind's motion: u = -s·sin(θ), v = -s·cos(θ)  ->  θ = atan2(-u, -v)."""
+    return np.mod(np.degrees(np.arctan2(-np.asarray(u, dtype=float), -np.asarray(v, dtype=float))), 360)
+
+
+def _forecast_station_wind_uv(station: str, days: int) -> pd.DataFrame:
+    """Hourly wind direction forecast of one station (dummy route weather, wind resistance step 1):
+    the observed wind is split into its u / v components, each is forecast with the same
+    Holt-Winters model and training window as _forecast_station_hourly(), and the direction is
+    computed back from them (u_ms, v_ms, wind_dir_deg). A separate function, so the agent's
+    forecast and the daily tools don't change."""
+    path = _data_file("observations.csv")
+    return _forecast_station_wind_uv_cached(DATA_SOURCE, station, int(days), path.stat().st_mtime).copy()
+
+
+@functools.lru_cache(maxsize=64)
+def _forecast_station_wind_uv_cached(source: str, station: str, days: int, mtime: float) -> pd.DataFrame:
+    df = _load_observations(station)
+    train = df[df.index > df.index[-1] - pd.Timedelta(days=TRAIN_DAYS)]
+    first = df.index[-1] + pd.Timedelta(hours=1)
+    hours = (24 - first.hour) + (days - 1) * 24          # the same hours as _forecast_station_hourly
+    theta = np.radians(train["wind_dir_deg"])
+    fc = pd.DataFrame(index=pd.date_range(first, periods=hours, freq="h"))
+    fc["u_ms"] = np.asarray(_holt_winters(-train["wind_speed_ms"] * np.sin(theta), hours))
+    fc["v_ms"] = np.asarray(_holt_winters(-train["wind_speed_ms"] * np.cos(theta), hours))
+    fc["wind_dir_deg"] = _direction_from_uv(fc["u_ms"], fc["v_ms"])
+    return fc
+
+
 def _forecast_station_daily(station: str, days: int) -> list[dict]:
     """Forecast one station and summarise it per day (used by two tools)."""
     fc = _forecast_station_hourly(station, days)

@@ -9,6 +9,9 @@ Code checks (the same guardrails as the chat):
 - every cited rule id exists, is in the input, and appears in the explanation text
 - "C1 avoids / passes R-WX-01" must match C1's rule status; "fewer warnings than C2", "lower
   wind than C2", "shorter than C2" must match the numbers in code (claim_problems)
+- negated claims are checked too, the other way round: "C1 does not pass R-WX-01" needs R-WX-01 in
+  C1's fails ("does not avoid": fails or warnings); "none of the candidates pass R-WX-01" needs no
+  candidate that passes it (NEGATED)
 - why the recommended candidate ranks first is written by code (agents/orchestrator.py)
 - every number in the explanation comes from the input or a tool result; no safety claims
 - a later departure that ranks better (the suggestion) is NOT the explainer's job: code adds that
@@ -41,6 +44,12 @@ Write the recommendation for the skipper:
 - Every candidate lists its rules by status: fails, warnings, passed. Use evaluative words
   (exceeds, insufficient, too rough, too shallow, above the limit, critical ...) ONLY for a rule
   that is in that candidate's fails or warnings; otherwise state the value neutrally.
+- A warn on a weather rule (R-WX-*) means the caution level was reached, not that the limit was
+  exceeded; write 'at the caution level', never 'exceeds the limit', unless the rule fails.
+- If you use a word like critical, crucial or serious, name the rule id in that same sentence
+  (e.g. "the critical rule R-WX-01").
+- Never write "no other warnings" or "no other fails": list the candidate's warnings and fails
+  exactly as given in the input.
 - cited_rules: the rule ids you cite in the explanation (at least one).
 You may call get_rule to look up what a rule checks. Use only numbers from the input or tool
 results; never compute. Never write "safe route", "safe passage", "ensures" or "guarantee":
@@ -78,7 +87,8 @@ def make_check(checked: dict):
                 problems.append(f"cited rule {rid} is not mentioned in the explanation")
         problems += counting_problems(text, next(c for c in checked["candidates"] if c["id"] == named))
         problems += checks.wording_problems(text, flagged_for(checked))
-        problems += checks.exceed_problems(text) + claim_problems(text, checked)
+        problems += checks.exceed_problems(text, statuses_for(checked)) + claim_problems(text, checked)
+        problems += checks.weather_value_problems(text, weather_values_for(checked))
         return (problems + checks.rule_id_problems(text) + checks.numbers_problems(text, results)
                 + checks.claim_problems(text))
     return check
@@ -101,6 +111,10 @@ def counting_problems(text: str, best: dict) -> list[str]:
 CANDIDATE_ID = re.compile(r"\bC\d+\b")
 AVOIDS = re.compile(r"\b(avoid\w*|without|free of|no)\s+(?:the\s+|any\s+)?(R-[A-Z]+-\w+)", re.I)
 PASSES = re.compile(r"\b(pass\w*|meets?|compl(?:y|ies) with)\s+(?:the\s+)?(R-[A-Z]+-\w+)", re.I)
+# Negation directly before an AVOIDS / PASSES verb (tested on the sentence text before the match):
+# "does not / doesn't / never / cannot / fails to" (verb), or a negative subject:
+# "none of the candidates / neither of C1 and C2 / no candidate (can)" (none).
+NEGATED = checks.NEGATED                  # (moved to checks: the exceed check uses it too)
 # "C1 has fewer warnings than C2": (pattern, value per candidate, which way is "smaller")
 COMPARE = [
     (re.compile(r"\b(fewer|less|more)\s+warnings?\b.*?\bthan\s+(C\d+)", re.I), lambda c: len(c["warnings"])),
@@ -121,12 +135,19 @@ def claim_problems(text: str, checked: dict) -> list[str]:
     for sentence in chat_sentences(text):
         subject = next((i for i in CANDIDATE_ID.findall(sentence) if i in by_id), default)
         c = by_id[subject]
+        named = [by_id[i] for i in dict.fromkeys(CANDIDATE_ID.findall(sentence)) if i in by_id]
         for m in AVOIDS.finditer(sentence):
-            if m.group(2) in c["fails"] + c["warnings"]:
+            negation = _negation(sentence, m)
+            if negation:
+                problems += negated_problems(m.group(2), "avoid", negation, c, named or checked["candidates"])
+            elif m.group(2) in c["fails"] + c["warnings"]:
                 problems.append(f"{checks.WORDING_PROBLEM}: {subject} does not avoid {m.group(2)} "
                                 f"(its status for {subject} is {'fail' if m.group(2) in c['fails'] else 'warn'})")
         for m in PASSES.finditer(sentence):
-            if m.group(2) in c["fails"]:
+            negation = _negation(sentence, m)
+            if negation:
+                problems += negated_problems(m.group(2), "pass", negation, c, named or checked["candidates"])
+            elif m.group(2) in c["fails"]:
                 problems.append(f"{checks.WORDING_PROBLEM}: {subject} fails {m.group(2)}, it does not pass it")
         for pattern, value in COMPARE:
             for m in pattern.finditer(sentence):
@@ -141,6 +162,30 @@ def claim_problems(text: str, checked: dict) -> list[str]:
                     problems.append(f"{checks.WORDING_PROBLEM}: '{m.group(0)[:60]}' is wrong: {subject} has {a}, "
                                     f"{other['id']} has {b}")
     return problems
+
+
+_negation = checks.negation
+
+
+def _status(c: dict, rid: str) -> str:
+    return ("fail" if rid in c["fails"] else "warn" if rid in c["warnings"]
+            else "pass" if rid in c.get("passed", []) else "not checked")
+
+
+def negated_problems(rid: str, verb: str, negation: str, subject: dict, scope: list[dict]) -> list[str]:
+    """A negated claim must be true: 'C1 does not pass X' needs X in C1's fails ('does not avoid X':
+    fails or warnings); 'none pass / avoid X' needs no candidate in scope that passes X."""
+    if negation == "none":
+        return [f"{checks.WORDING_PROBLEM}: {c['id']} passes {rid}, the text says no candidate does"
+                for c in scope if rid in c.get("passed", [])]
+    bad = subject["fails"] + (subject["warnings"] if verb == "avoid" else [])
+    if rid in bad:
+        return []
+    status = _status(subject, rid)
+    if status == "pass":
+        return [f"{checks.WORDING_PROBLEM}: {subject['id']} passes {rid}, the text says it does not"]
+    return [f"{checks.WORDING_PROBLEM}: {subject['id']} does not fail {rid} (its status is {status}), "
+            f"the text says it does not {verb} it"]
 
 
 def chat_sentences(text: str) -> list[str]:
@@ -159,13 +204,48 @@ def flagged_for(checked: dict):
     return flagged
 
 
+def statuses_for(checked: dict):
+    """sentence -> {rule id: status} of the first candidate it names (else the recommended one)."""
+    by_id = {c["id"]: c for c in checked["candidates"]}
+    default = checked["recommended_id"] or checked["least_bad_id"]
+
+    def statuses(sentence: str) -> dict[str, str]:
+        ids = [i for i in CANDIDATE_ID.findall(sentence) if i in by_id] or [default]
+        c = by_id[ids[0]]
+        return {rid: _status(c, rid) for rid in checks.WX_RULES}
+    return statuses
+
+
+def weather_values_for(checked: dict):
+    """sentence -> {rule id: {"limit", "caution"}} of the candidate it names (else the recommended one),
+    from its R-WX rule rows. A passed rule has no row; every candidate has the same limits (one request),
+    so another candidate's row fills in."""
+    by_id = {c["id"]: c for c in checked["candidates"]}
+    default = checked["recommended_id"] or checked["least_bad_id"]
+    common = {}
+    for c in checked["candidates"]:
+        common.update(checks.weather_values_from_rows(c.get("rules", [])))
+
+    def values(sentence: str) -> dict:
+        ids = [i for i in CANDIDATE_ID.findall(sentence) if i in by_id] or [default]
+        return {**common, **checks.weather_values_from_rows(by_id[ids[0]].get("rules", []))}
+    return values
+
+
 def make_repair(checked: dict):
     def repair(out: dict, problems: list[str]) -> dict | None:
-        """After the retry, like the chat: if the ONLY problems left are safety claims or evaluative
-        words without a warn / fail status, drop those sentences; the rest is checked again."""
-        if not checks.only_strippable(problems):
-            return None
-        text = checks.drop_bad_sentences(out["explanation"], flagged_for(checked))
+        """After the retry, like the chat: if the ONLY problems left are safety claims, evaluative
+        words without a warn / fail status or values wrongly said to be over their limit (exceed
+        check), drop those sentences; the rest is checked again (every check)."""
+        exceed = [p for p in problems if p.startswith(checks.EXCEED_PROBLEM)]
+        others = [p for p in problems if p not in exceed]
+        if others and not checks.only_strippable(others):
+            return None                     # any other problem: no repair, the run fails
+        text = out["explanation"]
+        if others:
+            text = checks.drop_bad_sentences(text, flagged_for(checked))
+        if exceed:                          # a value wrongly said to be over its limit: drop that sentence
+            text = checks.drop_exceed_sentences(text, statuses_for(checked))
         # a dropped sentence may have been the only one citing a rule: keep the rules still cited
         return {**out, "explanation": text, "cited_rules": [r for r in out["cited_rules"] if r in text]}
     return repair

@@ -188,6 +188,13 @@ rules:
     parameters: {warn_if: "any leg is after the end of the forecast (those legs are listed)"}
     data: route weather (departure time from the Route tab)
 
+  - id: R-SPD-01
+    factor: Speed loss in wind and waves (Kwon), estimated ETA
+    source: Kwon (2008) via JMSE 2025, 13(1), 42, Tables 2-4 (docs/wind_resistance_plan.md); IMO A.893(21) appraisal (ETA)
+    type: check
+    parameters: {warn_if: "any leg's estimated speed loss hit the 50 % cap (Kwon's model is outside its range there)"}
+    data: route weather (legs, wind-adjusted times) + vessel profile (speed_loss_model, hull)
+
   # ---------------------------------------------------------------- vessel size
   - id: R-PILOT-01
     factor: Pilot recommended for deep-draught ships in the Danish straits (Route T)

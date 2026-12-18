@@ -146,6 +146,116 @@ try:
     check("unknown profile: error", False)
 except KeyError:
     check("unknown profile: error", True)
+# Hull values for the speed loss (wind resistance step 2)
+import voyage                                                         # noqa: E402
+co = rule_checker.profile_settings("coaster")
+check(f"coaster: L {co['length_m']} m, B {co['beam_m']} m, {co['load_condition']}, model {co['speed_loss_model']}",
+      (co["length_m"], co["beam_m"], co["load_condition"], co["speed_loss_model"]) == (88, 13.5, "laden", "kwon"))
+check("sailboat: model none, no load condition", (sail["speed_loss_model"], sail["load_condition"]) == ("none", None))
+good = profiles["profiles"]["coaster"]
+
+
+def refused(**change):
+    p = {k: v for k, v in {**good, **change}.items() if v is not ...}
+    try:
+        rule_checker._check_profile("test", p)
+        return False
+    except rule_checker.RulebookError:
+        return True
+
+
+check("refused: kwon profile without length_m / with negative length_m / beam_m 0",
+      refused(length_m=...) and refused(length_m=-88) and refused(beam_m=0))
+check("refused: unknown load_condition, unknown speed_loss_model",
+      refused(load_condition="half") and refused(speed_loss_model="magic"))
+try:
+    rule_checker._check_profile("test", {**profiles["profiles"]["small_sailboat"]})
+    check("accepted: a 'none' profile without load_condition", "load_condition" not in profiles["profiles"]["small_sailboat"])
+except rule_checker.RulebookError as exc:
+    check("accepted: a 'none' profile without load_condition", False, exc)
+check("voyage.router_settings(): the profile's hull goes to the router (for the estimated loss)",
+      voyage.router_settings({"profile": "coaster", "speed_kn": 10})["hull"]
+      == {"speed_loss_model": "kwon", "length_m": 88, "beam_m": 13.5, "block_coefficient": 0.75, "load_condition": "laden"}
+      and "hull" not in voyage.router_settings({"speed_kn": 6}))
+
+# Wind-adjusted ETA (wind resistance step 3): no change where the wind effect is not modelled
+print("\n=== Wind-adjusted ETA (step 3): unchanged without an estimate, passage plan, R-SPD-01 ===")
+KIEL_FEHMARN = [54.60, 10.40, 54.60, 11.30]
+
+
+def prof_settings(name, **kw):
+    p = rule_checker.profile_settings(name)
+    return {"draft_m": p["draft_m"], "margin_m": p["margin_m"], "speed_kn": p["speed_kn"], "profile": name,
+            "weather": "show", "departure": DEPARTURE.isoformat(), **kw}
+
+
+for name, kw in (("small_sailboat", {}), ("motor_yacht", {}), ("large_ship", {"speed_kn": 14})):
+    st = prof_settings(name, **kw)
+    rr = voyage.checked_route(*KIEL_FEHMARN, st)
+    calm = routing.route(*KIEL_FEHMARN, **{k: v for k, v in voyage.router_settings(st).items() if k != "hull"})
+    spd = next(row for row in rr["rule_check"]["rows"] if row["id"] == "R-SPD-01")
+    check(f"{name} {st['speed_kn']} kn: ETA unchanged ({rr['eta_text']} = calm), wind delay None, "
+          f"R-SPD-01 not modelled ({spd['detail']})",
+          rr["eta_hours"] == rr["calm_eta_hours"] == calm["eta_hours"] and rr["wind_delay_min"] is None
+          and rr["eta_basis"] == "calm" and spd["status"] == "not_modelled"
+          and ("outside Kwon's range" in spd["detail"] if name == "large_ship" else spd["detail"] == "Wind effect not modelled for this vessel."))
+co_plan = voyage.passage_plan(*KIEL_FEHMARN, "shortest", prof_settings("coaster"))
+co_route = voyage.checked_route(*KIEL_FEHMARN, voyage.candidate_settings("shortest", prof_settings("coaster"), KIEL_FEHMARN))
+wp_etas = [pd.Timestamp(w["eta_utc"]) for w in co_plan["waypoints"]]
+dep_ts = pd.Timestamp(co_plan["departure_utc"])
+check(f"coaster passage plan: ETA {co_plan['eta_text']} (est.), calm {co_plan['calm_eta_text']}, "
+      f"delay {co_plan['wind_delay_min']} min; waypoint ETAs increase, the last = departure + ETA",
+      co_plan["eta_estimated"] and wp_etas == sorted(wp_etas)
+      and abs((wp_etas[-1] - dep_ts) / pd.Timedelta(hours=1) - co_route["eta_hours"]) < 1 / 3600
+      and co_plan["legs"][0].get("timing") in ("wind", "calm_speed"))
+mid = co_plan["waypoints"][len(co_plan["waypoints"]) // 2]
+calm_mid = dep_ts + pd.Timedelta(hours=mid["distance_nm"] / co_route["speed_kn"])
+check(f"... a middle waypoint is no earlier than at calm speed ({mid['eta_utc'][11:16]} vs {calm_mid:%H:%M})",
+      pd.Timestamp(mid["eta_utc"]) >= calm_mid - pd.Timedelta(minutes=1))
+summ = voyage.summarize("shortest", "Shortest", co_route)
+check("candidate summary: eta_estimated, calm ETA and wind delay", summ["eta_estimated"] and summ["calm_eta_text"]
+      and summ["wind_delay_min"] == co_route["wind_delay_min"])
+
+# Wind plan step 4 (developer flag routing.TIME_ROUTING): the "shortest" candidate stays shortest.
+check("flag off: the candidate settings are unchanged (no time_routing key)",
+      "time_routing" not in voyage.candidate_settings("shortest", prof_settings("coaster"), KIEL_FEHMARN)
+      and "time_routing" not in voyage.candidate_settings("balanced", prof_settings("coaster"), KIEL_FEHMARN))
+routing.TIME_ROUTING = True
+try:
+    sh_settings = voyage.candidate_settings("shortest", prof_settings("coaster"), KIEL_FEHMARN)
+    sh_on = voyage.checked_route(*KIEL_FEHMARN, sh_settings)
+    bal_on = voyage.candidate_settings("balanced", prof_settings("coaster"), KIEL_FEHMARN)
+finally:
+    routing.TIME_ROUTING = False
+check("flag on: the shortest candidate turns time routing off and is the same route as with the flag off",
+      sh_settings["time_routing"] is False and "time_routing" not in bal_on and "route_mode" not in sh_on
+      and sh_on["path"] == co_route["path"] and sh_on["eta_hours"] == co_route["eta_hours"])
+check("fastest label: 'Balanced (weather-aware)' -> 'Balanced (weather-aware, fastest with wind)' only for a fastest route",
+      voyage.fastest_label("Balanced (weather-aware)", {"route_mode": "fastest"}) == "Balanced (weather-aware, fastest with wind)"
+      and voyage.fastest_label("Balanced (weather-aware)", {"route_mode": "shortest"}) == "Balanced (weather-aware)"
+      and voyage.fastest_label("Balanced (weather-aware)", {}) == "Balanced (weather-aware)")
+
+SPD = rule_checker.rule("R-SPD-01")
+
+
+def spd_row(legs, **extra):
+    return rule_checker._speed_loss_row(SPD, {"weather": {"legs": legs}, **extra})
+
+
+est = {"loss_status": "estimated", "loss_pct": 12.5, "capped": False, "loss_label": "estimated (Kwon 2008)"}
+row = spd_row([{**est, "leg": 1}, {**est, "leg": 2, "loss_pct": 30.0}], wind_delay_min=14.2)
+check(f"R-SPD-01 pass on estimated legs: {row['value']}", row["status"] == "pass" and "30 %" in row["value"]
+      and "14 min" in row["value"])
+row = spd_row([{**est, "leg": 3}, {**est, "leg": 4, "capped": True, "loss_pct": 50.0},
+               {**est, "leg": 5, "capped": True, "loss_pct": 50.0}, {**est, "leg": 6, "capped": True, "loss_pct": 50.0}])
+check(f"R-SPD-01 warns when a leg was capped: {row['value']}",
+      row["status"] == "warn" and "legs 4–6" in row["value"] and "real ETA may be later" in row["value"])
+row = spd_row([{"leg": 1, "loss_status": "not_modelled", "loss_label": "Wind effect not modelled for this vessel."}])
+check("R-SPD-01 not modelled for a profile without a model", row["status"] == "not_modelled")
+row = spd_row([{"leg": 1, "loss_status": "outside_range", "loss_label": "outside Kwon's range: C_U ≤ 0 at Fn 0.153"}])
+check("R-SPD-01 not modelled outside Kwon's range, with the reason",
+      row["status"] == "not_modelled" and "C_U ≤ 0" in row["detail"])
+check("R-SPD-01 not modelled without weather", rule_checker._speed_loss_row(SPD, {})["status"] == "not_modelled")
 import voyage
 
 ROUTE_KEYS = ("draft_m", "margin_m", "speed_kn", "wind_limit_bft", "waves_limit_m")
@@ -231,6 +341,13 @@ check("... weather, min UKC and a port of refuge per leg",
       all({"wind_bft", "min_ukc_m", "port_of_refuge"} <= set(g) and g["port_of_refuge"] in rule_checker.HARBOURS
           for g in plan["legs"]) and min(g["min_ukc_m"] for g in plan["legs"]) >= plan["min_ukc_m"] - 0.05)
 check(f"... the rule-check summary ({plan['rule_summary']['counts']})", "counts" in plan["rule_summary"])
+with_wx = [g for g in plan["legs"] if g["status"] != "none"]
+check(f"... the wind relative to the boat per leg (e.g. leg 1: from {with_wx[0]['wind_dir_deg']}°, "
+      f"{with_wx[0]['relative_wind']}, β {with_wx[0]['beta_deg']}°, apparent {with_wx[0]['v_rel_ms']} m/s)",
+      with_wx and all(all(g.get(k) is not None for k in ("wind_dir_deg", "beta_deg", "v_rel_ms", "relative_wind"))
+                      for g in with_wx))
+check(f"... the estimated speed loss per leg (status {sorted({g['loss_status'] for g in plan['legs']})})",
+      all(set(rw.LOSS_FIELDS) <= set(g) for g in plan["legs"]))
 import xml.etree.ElementTree as ET
 doc = voyage.gpx(plan)
 root = ET.fromstring(doc)

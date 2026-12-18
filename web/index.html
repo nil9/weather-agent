@@ -890,15 +890,47 @@ function describeTool(t) {
 }
 
 // The legs of a route-weather answer as a small table (text only, built from numbers).
+// Wind relative to the boat (computed in code, wind/apparent_wind.py): the page only shows it.
+const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+function compass(deg) { return COMPASS[Math.round(deg / 45) % 8]; }
+function windFrom(g) { return g.wind_dir_deg === null || g.wind_dir_deg === undefined ? "–" : `${compass(g.wind_dir_deg)} ${g.wind_dir_deg}°`; }
+function relativeWind(g) { return g.beta_deg === null || g.beta_deg === undefined ? "–" : `${g.relative_wind}, β ${g.beta_deg}°`; }
+function apparentWind(g) { return g.v_rel_ms === null || g.v_rel_ms === undefined ? "–" : `${g.v_rel_ms} m/s`; }
+// The ESTIMATED speed loss per leg (wind/speed_loss.py, computed in code; the ETA (est.) includes it).
+function speedLoss(g) {
+  if (g.loss_status === "estimated") return `${g.loss_pct.toFixed(1)} %` + (g.capped ? " (capped)" : "");
+  if (g.loss_status === "outside_range") return "outside Kwon's range";
+  if (g.loss_status === "not_modelled") return "not modelled";
+  return "–";
+}
+function speedThroughWater(g) { return g.loss_status === "estimated" ? `${g.v_eff_kn.toFixed(1)} kn` : "–"; }
+function speedLossTitle(g) { return g.loss_label || ""; }
+const SPEED_LOSS_NOTE = "Speed loss and speed through the water: estimated with Kwon's method (2008) from the " +
+  "Beaufort force, the relative wind β and the hull; the ETA (est.) and the leg times include them.";
+// The route's ETA line: the wind-adjusted ETA (wind/eta.py, an estimate) with the calm ETA and the
+// delay, when the route was computed at this speed; otherwise the calm ETA as before.
+// With time-dependent routing (wind plan step 4, developer flag) the gain over the shortest route is added.
+function routeEtaLine(r, speed) {
+  if (r.eta_basis === "estimated" && r.speed_kn === speed)
+    return `ETA ${r.eta_text} (est.) · calm: ${etaText(r.calm_eta_hours)} · wind delay ${Math.round(r.wind_delay_min)} min at ${speed} knots` +
+      (r.route_mode && r.weather && r.weather.fastest ? ` · ${r.weather.fastest.text}` : "");
+  return `ETA ${etaText(r.distance_nm / speed)} at ${speed} knots` +
+    (r.weather && r.speed_kn === speed ? " · wind effect not modelled" + (r.eta_basis_reason ? ` (${r.eta_basis_reason})` : "") : "");
+}
+function estEta(text, estimated) { return estimated ? `${text} (est.)` : text; }
+
 function legsTable(legs) {
   const table = el("table");
   const head = el("tr");
-  ["Leg", "Time UTC", "Position", "Wind", "Gusts", "Waves", "Status"].forEach(h => head.append(el("th", null, h)));
+  ["Leg", "Time UTC", "Position", "Wind", "Gusts", "Waves", "Wind from", "Relative wind", "Apparent wind",
+   "Speed loss (est.)", "Speed through water (est.)", "Status"]
+    .forEach(h => head.append(el("th", null, h)));
   table.append(head);
   legs.forEach(g => {
     const row = el("tr");
     [g.leg, g.time_utc.slice(11, 16), `${g.lat.toFixed(2)}° N ${g.lon.toFixed(2)}° E`, `Bft ${g.wind_bft}`,
      g.gust_bft === null ? "–" : `Bft ${g.gust_bft}`, g.waves_m === null ? "–" : `${g.waves_m} m`,
+     windFrom(g), relativeWind(g), apparentWind(g), speedLoss(g), speedThroughWater(g),
      { green: "ok", yellow: "caution", red: "too rough" }[g.status] || g.status]
       .forEach(v => row.append(el("td", null, String(v))));
     table.append(row);
@@ -956,7 +988,7 @@ async function ask(question) {
       // Which tools ran: for the curious, closed by default (internal names stay out of the answer).
       const details = el("details", "tools");
       details.append(el("summary", null, "Details"));
-      if (body.route_legs && body.route_legs.length) details.append(legsTable(body.route_legs));
+      if (body.route_legs && body.route_legs.length) details.append(legsTable(body.route_legs), el("div", "meta", SPEED_LOSS_NOTE));
       details.append(el("div", null, "tools: " + body.tools_used.map(describeTool).join(", ")));
       msg.append(details);
     }
@@ -1142,7 +1174,7 @@ function showRouteResult() {
   const r = lastRoute, speed = routeSpeed();
   if (routeRequest) routeRequest.speed_kn = speed;
   box.append(el("div", "big", `${r.distance_km} km · ${r.distance_nm} nm`));
-  box.append(el("div", null, `ETA ${etaText(r.distance_nm / speed)} at ${speed} knots`));
+  box.append(el("div", null, routeEtaLine(r, speed)));
   const depth = el("div", "depth");
   depth.append(el("strong", null, `Min depth along route: ${r.min_depth_m} m`),
                ` (needs ≥ ${r.required_depth_m} m for ${r.settings.draft_m} m draft` +
@@ -1168,7 +1200,7 @@ function showRouteResult() {
     const a = r.alternative;
     box.append(el("div", "meta", a.error
       ? `Alternative ${a.label}: ${a.error}`
-      : `Alternative ${a.label}: ${a.distance_km} km, ETA ${etaText(a.distance_nm / speed)} ` +
+      : `Alternative ${a.label}: ${a.distance_km} km, ETA ${etaText(a.distance_nm / speed)} (calm) ` +
         `(${a.extra_km >= 0 ? "+" : ""}${a.extra_km} km, grey dashed on the map).`));
   }
   r.snap_warnings.forEach(w => box.append(el("div", "warn", "⚠ " + w)));
@@ -1267,7 +1299,7 @@ function showCandidates() {
   table.append(head);
   const rows = [
     ["Distance", c => `${c.distance_km} km / ${c.distance_nm} nm`],
-    ["ETA", c => c.eta_text],
+    ["ETA", c => estEta(c.eta_text, c.eta_estimated) + (c.eta_estimated ? ` · calm ${c.calm_eta_text}` : "")],
     ["Worst wind", c => c.worst_wind_bft === null ? "–" : `Bft ${c.worst_wind_bft}` + (c.worst_gust_bft !== null ? ` (gusts ${c.worst_gust_bft})` : "")],
     ["Worst waves", c => c.worst_waves_m === null ? "–" : `${c.worst_waves_m} m`],
     ["Min UKC", c => `${c.min_ukc_m} m`],
@@ -1347,13 +1379,21 @@ function showAgentsButton() {
 
 function json(value) { return JSON.stringify(value, null, 1); }
 
+// "1 sentence removed by checks: '<sentence>'" (the repair after the retry; trace: removed_sentences)
+function removedText(step) {
+  const removed = step.removed_sentences || [];
+  if (!removed.length) return "claim sentence dropped";
+  return `${removed.length} sentence${removed.length === 1 ? "" : "s"} removed by checks: ` +
+    removed.map(t => `'${t}'`).join("; ");
+}
+
 function stepItem(step) {
   const li = el("li", step.status || "running");
   const details = el("details");
   const head = `${STEP_ICON[step.status] || "…"} ${AGENT_TITLE[step.agent] || step.agent}` +
     (step.model ? ` · ${step.model}` : "") + (step.seconds !== undefined ? ` · ${step.seconds} s` : "") +
     ` · ${step.llm_calls || 0} LLM call${step.llm_calls === 1 ? "" : "s"} · ${(step.tool_calls || []).length} tool call(s)` +
-    (step.retries ? ` · ${step.retries} retry` : "") + (step.repaired ? " · claim sentence dropped" : "") +
+    (step.retries ? ` · ${step.retries} retry` : "") + (step.repaired ? " · " + removedText(step) : "") +
     ((step.added_by_code || []).length ? ` · code added ${step.added_by_code.join(", ")} (the single-step set)` : "");
   details.append(el("summary", null, head));
   details.append(el("div", "meta", "Received:"), el("pre", null, json(step.input)));
@@ -1498,7 +1538,9 @@ async function loadPlan() {
     if (!r.ok) throw new Error(plan.detail || r.statusText);
     if (kind !== chosenKind) return;
     planBox.replaceChildren(el("h3", null, `Passage plan: ${plan.label}`));
-    planBox.append(el("div", null, `${plan.start.name} → ${plan.end.name}: ${plan.distance_nm} nm, ETA ${plan.eta_text} ` +
+    planBox.append(el("div", null, `${plan.start.name} → ${plan.end.name}: ${plan.distance_nm} nm, ` +
+                               `ETA ${estEta(plan.eta_text, plan.eta_estimated)}` +
+                               (plan.eta_estimated ? ` (calm ${plan.calm_eta_text}, wind delay ${Math.round(plan.wind_delay_min)} min) ` : " ") +
                                `at ${plan.speed_kn} kn, departure ${plan.departure_utc.slice(0, 16).replace("T", " ")} UTC; ` +
                                `min UKC ${plan.min_ukc_m} m` + (plan.via.length ? `; via ${plan.via.join(" → ")}` : "")));
     const rs = plan.rule_summary;
@@ -1520,17 +1562,20 @@ async function loadPlan() {
     if (plan.legs.length) {
       const lt = el("table", "legs");
       const lh = el("tr");
-      ["Leg", "Time UTC", "Wind", "Gusts", "Waves", "Min UKC", "Port of refuge"].forEach(h => lh.append(el("th", null, h)));
+      ["Leg", "Time UTC", "Wind", "Gusts", "Waves", "Wind from", "Relative wind", "Apparent wind",
+       "Speed loss (est.)", "Speed through water (est.)", "Min UKC", "Port of refuge"]
+        .forEach(h => lh.append(el("th", null, h)));
       lt.append(lh);
       plan.legs.forEach(g => {
         const tr = el("tr");
         [g.leg, g.time_utc.slice(11, 16), g.status === "none" ? "no forecast" : `Bft ${g.wind_bft}`,
          g.gust_bft === null ? "–" : `Bft ${g.gust_bft}`,
-         g.waves_m === null ? "–" : `${g.waves_m} m`, `${g.min_ukc_m} m`, `${g.port_of_refuge} (${g.port_of_refuge_nm} nm)`]
+         g.waves_m === null ? "–" : `${g.waves_m} m`, windFrom(g), relativeWind(g), apparentWind(g),
+         speedLoss(g), speedThroughWater(g), `${g.min_ukc_m} m`, `${g.port_of_refuge} (${g.port_of_refuge_nm} nm)`]
           .forEach(v => tr.append(el("td", null, String(v))));
         lt.append(tr);
       });
-      planBox.append(el("div", "meta", "Legs (weather at the passing time)"), lt);
+      planBox.append(el("div", "meta", "Legs (weather at the passing time)"), lt, el("div", "meta", SPEED_LOSS_NOTE));
       if (plan.no_forecast_legs && plan.no_forecast_legs.length) {
         const n = plan.no_forecast_legs;
         planBox.append(el("div", "warn", `No forecast for legs ${n[0]}–${n[n.length - 1]}: the forecast ends ` +
@@ -1578,7 +1623,8 @@ function showProfileNote() {
   document.getElementById("route-profile-note").textContent = p
     ? `UKC policy ${p.ukc_policy.type === "fixed" ? p.ukc_policy.value_m + " m" :
                    p.ukc_policy.percent + " % of draft, min " + p.ukc_policy.min_m + " m"}` +
-      (p.dwt ? ` · ${p.dwt.toLocaleString("en")} dwt` : "")
+      (p.dwt ? ` · ${p.dwt.toLocaleString("en")} dwt` : "") +
+      ` · L ${p.length_m} m · speed loss: ${p.speed_loss_model === "kwon" ? "Kwon (estimated)" : "not modelled"}`
     : "";
 }
 
@@ -1697,10 +1743,11 @@ function showLegs() {
     const head = el("tr");
     ["", "Distance", "ETA", "Worst", "Rough legs"].forEach(h => head.append(el("th", null, h)));
     t.append(head);
-    [["Shortest", s], ["Weather-aware", { ...w, distance_km: lastRoute.distance_km, eta_text: lastRoute.eta_text }]]
+    [["Shortest", s], ["Weather-aware", { ...w, distance_km: lastRoute.distance_km, eta_text: lastRoute.eta_text,
+                                         eta_estimated: lastRoute.eta_basis === "estimated" }]]
       .forEach(([name, v]) => {
         const tr = el("tr");
-        tr.append(el("td", null, name), el("td", null, `${v.distance_km} km`), el("td", null, v.eta_text),
+        tr.append(el("td", null, name), el("td", null, `${v.distance_km} km`), el("td", null, estEta(v.eta_text, v.eta_estimated)),
                   el("td", null, v.max_wind_bft === undefined ? "–"
                     : `Bft ${v.max_wind_bft}` + (v.max_waves_m !== null ? `, ${v.max_waves_m} m` : "")),
                   el("td", null, String(v.rough_count)));
@@ -1716,7 +1763,8 @@ function showLegs() {
   }
   const table = el("table", "why legs");
   const head = el("tr");
-  ["Time", "Place", "Wind", "Waves", ""].forEach(h => head.append(el("th", null, h)));
+  ["Time", "Place", "Wind", "Waves", "Wind from", "Relative wind", "Apparent wind",
+   "Speed loss (est.)", "Speed through water (est.)", ""].forEach(h => head.append(el("th", null, h)));
   table.append(head);
   w.legs.forEach(g => {
     const tr = el("tr");
@@ -1724,16 +1772,23 @@ function showLegs() {
               el("td", null, `km ${g.from_km}–${g.to_km}`),
               el("td", null, `Bft ${g.wind_bft}` + (g.gust_ms !== null ? ` (gusts ${g.gust_ms})` : "")),
               el("td", null, g.waves_m === null ? "–" : `${g.waves_m} m`),
+              el("td", null, windFrom(g)), el("td", null, relativeWind(g)), el("td", null, apparentWind(g)),
+              el("td", null, speedLoss(g)), el("td", null, speedThroughWater(g)),
               el("td", "st " + g.status, STATUS_TEXT[g.status]));
+    tr.children[7].title = speedLossTitle(g);
     table.append(tr);
   });
   beyond.forEach(g => {
     const tr = el("tr");
     tr.append(el("td", null, hhmm(g.time_utc)), el("td", null, `km ${g.from_km}–${g.to_km}`),
+              el("td", null, "–"), el("td", null, "–"), el("td", null, "–"), el("td", null, "–"), el("td", null, "–"),
               el("td", null, "–"), el("td", null, "–"), el("td", "st none", STATUS_TEXT.none));
     table.append(tr);
   });
   box.append(table);
+  box.append(el("div", "meta", "Wind from: where the wind comes from. Relative wind: the angle β between " +
+    "the course and the wind (0° = head wind, 180° = from astern). Apparent wind: what the moving boat feels."));
+  box.append(el("div", "meta", SPEED_LOSS_NOTE));
   box.append(el("div", "meta", `Departure ${new Date(w.departure_utc).toLocaleString("en-GB")} (your local time). ` +
     `Weather: ${w.source}.` + (w.note ? ` Note: ${w.note}.` : "")));
 }
@@ -1870,7 +1925,7 @@ async function computeRoute(from, to) {
       L.polyline(body.path.length > 1 ? body.path : [body.path[0], body.path[0]],
                  { color: "#ffd166", weight: 4, opacity: 0.95 })
         .bindPopup(() => el("div", null,       // text only; ETA for the current speed
-          `${body.distance_km} km · ${body.distance_nm} nm · ETA ${etaText(body.distance_nm / routeSpeed())}`))
+          `${body.distance_km} km · ${body.distance_nm} nm · ETA ${etaText(body.distance_nm / routeSpeed())} (calm)`))
         .addTo(routeLayer);
     }
     hint.textContent = "Click again to start a new route. Changing a setting recalculates this one.";

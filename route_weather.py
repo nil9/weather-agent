@@ -2,14 +2,18 @@
 
   - Legs: the route is cut into legs of LEG_KM; each leg's passing time is
     departure + (distance from the start to the leg's middle) / speed.
-  - Weather field: hourly wind, gusts and waves at a set of points.
-      real data:  Open-Meteo Forecast (wind, gusts) + Open-Meteo Marine (waves), ONE batched
+  - Weather field: hourly wind (speed and direction), gusts and waves at a set of points.
+      real data:  Open-Meteo Forecast (wind, direction, gusts) + Open-Meteo Marine (waves), ONE batched
                   request per API for all points, cached 60 min in data/real/route_weather/
       dummy data: the dummy forecast reused: hourly Holt-Winters wind of the OK stations,
-                  inverse-distance weighted to each point (tools._idw_weights). No gusts, no
-                  waves in the dummy data ("dummy data: wind only").
+                  inverse-distance weighted to each point (tools._idw_weights); the direction
+                  from the u / v wind components (tools._forecast_station_wind_uv), weighted
+                  the same way. No gusts, no waves in the dummy data ("dummy data: wind only").
   - Each leg takes the nearest field point and the forecast hour of its passing time.
   - Status per leg: green / yellow / red ("too rough") from fixed, configurable limits.
+  - Wind relative to the boat per leg (wind/apparent_wind.py, pure): heading, β (true-wind angle
+    to the bow, 0 = head wind) and the apparent wind V_rel. Added fields only: leg times and
+    routes don't change (wind resistance step 1).
 """
 import hashlib
 import json
@@ -23,6 +27,7 @@ import pandas as pd
 import clock
 import real_data
 import tools
+from wind import apparent_wind, eta, speed_loss
 
 FORECAST_URL = real_data.OPENMETEO_URL
 MARINE_URL = os.environ.get("OPENMETEO_MARINE_URL", "https://marine-api.open-meteo.com/v1/marine")
@@ -54,6 +59,7 @@ class Field:
     waves_m: np.ndarray | None
     source: str
     note: str | None = None
+    wind_dir_deg: np.ndarray | None = None  # where the wind comes FROM; None = not known
 
     def nearest(self, lat, lon) -> np.ndarray:
         """Index of the nearest field point (in km) for each (lat, lon)."""
@@ -101,12 +107,15 @@ def fetch_real(points: list[tuple[float, float]], now: pd.Timestamp | None = Non
     path = _cache_path(points)
     cached = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
     note = None
-    if cached is None or now - pd.Timestamp(cached["fetched_at"]) >= pd.Timedelta(minutes=CACHE_MIN):
+    # An answer cached before the wind direction was fetched counts as stale (the cache key is
+    # only the point list), so it is fetched again.
+    no_direction = cached is not None and "wind_direction_10m" not in cached["forecast"][0]["hourly"]
+    if cached is None or no_direction or now - pd.Timestamp(cached["fetched_at"]) >= pd.Timedelta(minutes=CACHE_MIN):
         lats = ",".join(f"{a:.2f}" for a, _ in points)
         lons = ",".join(f"{b:.2f}" for _, b in points)
         try:
             wind = real_data.http_get(FORECAST_URL, {
-                "latitude": lats, "longitude": lons, "hourly": "wind_speed_10m,wind_gusts_10m",
+                "latitude": lats, "longitude": lons, "hourly": "wind_speed_10m,wind_gusts_10m,wind_direction_10m",
                 "wind_speed_unit": "ms", "timezone": "UTC", "forecast_days": 4}, real_data.REQUEST_TIMEOUT_S)
             marine = real_data.http_get(MARINE_URL, {
                 "latitude": lats, "longitude": lons, "hourly": "wave_height",
@@ -137,9 +146,11 @@ def field_from_answers(points, forecast: list, marine: list, note: str | None = 
         return np.array(rows)
 
     waves = stack(marine, "wave_height") if marine else None
+    # Older answers (cache, fallback) have no direction: then the legs show none.
+    direction = stack(forecast, "wind_direction_10m") if "wind_direction_10m" in forecast[0]["hourly"] else None
     return Field(lat=np.array([p[0] for p in points], dtype=float), lon=np.array([p[1] for p in points], dtype=float),
                  times=times, wind_ms=stack(forecast, "wind_speed_10m"), gust_ms=stack(forecast, "wind_gusts_10m"),
-                 waves_m=waves, source=SOURCE["real"], note=note)
+                 waves_m=waves, source=SOURCE["real"], note=note, wind_dir_deg=direction)
 
 
 def dummy_field(points: list[tuple[float, float]]) -> Field:
@@ -149,15 +160,21 @@ def dummy_field(points: list[tuple[float, float]]) -> Field:
     ok = [s["id"] for s in run["stations"] if s["status"] == "OK"]
     days = len(run["forecast"]["daily"])
     hourly = {s: tools._forecast_station_hourly(s, days)["wind_speed_ms"] for s in ok}
+    uv = {s: tools._forecast_station_wind_uv(s, days) for s in ok}
     times = pd.DatetimeIndex(hourly[ok[0]].index)
     times = times.tz_localize("UTC") if times.tz is None else times.tz_convert("UTC")
-    wind = []
+    wind, direction = [], []
     for lat, lon in points:
         w = tools._idw_weights(ok, lat, lon)
         wind.append(sum(w[s] * hourly[s].to_numpy() for s in ok))
+        # The direction from the weighted u / v components (a vector mean, not a mean of angles).
+        u = sum(w[s] * uv[s]["u_ms"].to_numpy() for s in ok)
+        v = sum(w[s] * uv[s]["v_ms"].to_numpy() for s in ok)
+        direction.append(tools._direction_from_uv(u, v))
     return Field(lat=np.array([p[0] for p in points], dtype=float), lon=np.array([p[1] for p in points], dtype=float),
                  times=times, wind_ms=np.array(wind), gust_ms=None, waves_m=None,
-                 source=SOURCE["dummy"], note="dummy data: wind only (no gusts or waves)")
+                 source=SOURCE["dummy"], note="dummy data: wind only (no gusts or waves)",
+                 wind_dir_deg=np.array(direction))
 
 
 def get_field(points: list[tuple[float, float]]) -> Field:
@@ -183,6 +200,38 @@ def corridor_points(path: list[list[float]], ends: list[list[float]]) -> list[tu
 # Legs
 # ---------------------------------------------------------------------------
 
+# Legs without weather (after the end of the forecast): no wind relative to the boat either.
+NO_RELATIVE_WIND = {"wind_dir_deg": None, "heading_deg": None, "beta_deg": None, "v_rel_ms": None,
+                    "relative_wind": None}
+# The estimated speed loss per leg (wind/speed_loss.py; wind plan step 2: shown, not in the ETA yet).
+LOSS_FIELDS = ("loss_pct", "v_eff_kn", "capped", "loss_model", "loss_status", "loss_label")
+# The leg's own time (wind/eta.py, step 3): only on wind-timed routes (None otherwise).
+TIMING_FIELDS = ("start_h", "duration_h", "extra_min", "timing")
+
+
+def _no_loss(status: str, label: str) -> dict:
+    return {"loss_pct": None, "v_eff_kn": None, "capped": False, "loss_model": None,
+            "loss_status": status, "loss_label": label}
+
+
+NO_FORECAST_LOSS = _no_loss("no_forecast", "no forecast")
+NO_DIRECTION_LOSS = _no_loss("no_direction", "no wind direction")
+
+
+def leg_speed_loss(legs: list[dict], speed_kn: float, draft_m: float | None, hull: dict | None) -> list[dict]:
+    """NEW leg dicts with the estimated speed loss (LOSS_FIELDS), from speed_loss.speed_loss(),
+    the only entry point to the model. A leg without a wind direction has no β: no_direction."""
+    out = []
+    for g in legs:
+        if g.get("beta_deg") is None:
+            out.append({**g, **NO_DIRECTION_LOSS})
+            continue
+        r = speed_loss.speed_loss(g["wind_bft"], g["beta_deg"], speed_kn, draft_m, hull)
+        out.append({**g, "loss_pct": r["loss_pct"], "v_eff_kn": r["v_eff_kn"], "capped": r["capped"],
+                    "loss_model": r["model"], "loss_status": r["status"], "loss_label": r["label"]})
+    return out
+
+
 def status(bft: int, waves: float | None, wind_limit_bft: int = ROUGH_WIND_BFT,
            waves_limit_m: float = ROUGH_WAVES_M) -> str:
     if bft > wind_limit_bft or (waves is not None and waves > waves_limit_m):
@@ -203,13 +252,9 @@ def legs_along(path: list[list[float]], departure: pd.Timestamp, speed_kn: float
     return legs
 
 
-def legs_split(path: list[list[float]], departure: pd.Timestamp, speed_kn: float, field: Field,
-               wind_limit_bft: int = ROUGH_WIND_BFT, waves_limit_m: float = ROUGH_WAVES_M,
-               leg_km: float = LEG_KM) -> tuple[list[dict], list[dict]]:
-    """(legs with weather, legs after the end of the forecast). The second list has the same
-    leg fields without weather (status "none"), so a trip that runs past the forecast still
-    gets a route; rule R-WX-04 then warns. A departure BEFORE the forecast starts is an
-    error (RouteWeatherError): choose another departure time."""
+def _geometry(path: list[list[float]], leg_km: float = LEG_KM) -> list[dict]:
+    """The route cut into legs of about leg_km: "leg", "from_km", "to_km" (unrounded), the
+    midpoint "lat" / "lon" (rounded as shown) and "coords" (the leg's points, for drawing)."""
     pts = [tools._to_km(lon, lat) for lat, lon in path]
     seg = [math.dist(p, q) for p, q in zip(pts, pts[1:])]
     total = sum(seg)
@@ -237,44 +282,150 @@ def legs_split(path: list[list[float]], departure: pd.Timestamp, speed_kn: float
         return [[round(float(y) / tools._KM_PER_DEG_LAT, 5), round(float(x) / tools._KM_PER_DEG_LON, 5)]
                 for x, y in out]
 
-    km_per_h = speed_kn * 1.852
-    mids = [(a + b) / 2 for a, b in bounds]
-    xy = [point_at(d) for d in mids]
-    lons = [x / tools._KM_PER_DEG_LON for x, _ in xy]
-    lats = [y / tools._KM_PER_DEG_LAT for _, y in xy]
-    times = [departure + pd.Timedelta(hours=d / km_per_h) for d in mids]
-    starts = [departure + pd.Timedelta(hours=a / km_per_h) for a, _ in bounds]
-    inside = field.covers(times)
-    after = ~inside & np.asarray(pd.DatetimeIndex(times) > field.times[-1])
-    if (~inside & ~after).any():                    # before the forecast starts
-        field.hour_index(times)                      # raises with the clear message
-    idx = field.nearest(lats, lons)
-    hours = field.hour_index([t for t, ok in zip(times, inside) if ok]) if inside.any() else []
-    legs, beyond = [], []
-    for k, ((a, b), lat, lon, i) in enumerate(zip(bounds, lats, lons, idx)):
-        base = {"leg": k + 1, "from_km": round(float(a), 1), "to_km": round(float(b), 1),
-                "start_utc": starts[k].strftime("%Y-%m-%dT%H:%MZ"), "time_utc": times[k].strftime("%Y-%m-%dT%H:%MZ"),
-                "lat": round(float(lat), 4), "lon": round(float(lon), 4)}
-        if not inside[k]:
-            beyond.append({**base, "wind_ms": None, "wind_bft": None, "gust_ms": None, "gust_bft": None,
-                           "waves_m": None, "status": "none", "forecast_hour_utc": None,
-                           "coords": coords_between(a, b)})
-            continue
-        h = hours[len(legs)]
-        wind = float(field.wind_ms[i, h])
-        gust = None if field.gust_ms is None or np.isnan(field.gust_ms[i, h]) else float(field.gust_ms[i, h])
-        waves = None if field.waves_m is None or np.isnan(field.waves_m[i, h]) else float(field.waves_m[i, h])
-        bft = tools._beaufort(wind)
-        legs.append({
-            **base, "wind_ms": round(wind, 1), "wind_bft": bft,
+    legs = []
+    for k, (a, b) in enumerate(bounds):
+        x, y = point_at((a + b) / 2)
+        legs.append({"leg": k + 1, "from_km": float(a), "to_km": float(b),
+                     "lat": round(float(y / tools._KM_PER_DEG_LAT), 4), "lon": round(float(x / tools._KM_PER_DEG_LON), 4),
+                     "coords": coords_between(a, b), "_mid_lat": y / tools._KM_PER_DEG_LAT,
+                     "_mid_lon": x / tools._KM_PER_DEG_LON})
+    return legs
+
+
+def _weather_at(field: Field, i: int, h: int, wind_limit_bft: int, waves_limit_m: float) -> dict:
+    """The weather fields of a leg from field point i and hour h (wind, gusts, waves, status,
+    forecast hour, wind direction)."""
+    wind = float(field.wind_ms[i, h])
+    gust = None if field.gust_ms is None or np.isnan(field.gust_ms[i, h]) else float(field.gust_ms[i, h])
+    waves = None if field.waves_m is None or np.isnan(field.waves_m[i, h]) else float(field.waves_m[i, h])
+    direction = (None if field.wind_dir_deg is None or np.isnan(field.wind_dir_deg[i, h])
+                 else round(float(field.wind_dir_deg[i, h])) % 360)
+    bft = tools._beaufort(wind)
+    return {"wind_ms": round(wind, 1), "wind_bft": bft,
             "gust_ms": None if gust is None else round(gust, 1),
             "gust_bft": None if gust is None else tools._beaufort(gust),
             "waves_m": None if waves is None else round(waves, 2),
             "status": status(bft, waves, wind_limit_bft, waves_limit_m),
             "forecast_hour_utc": field.times[h].strftime("%Y-%m-%dT%H:%MZ"),
-            "coords": coords_between(a, b),
-        })
-    return legs, beyond
+            "wind_dir_deg": direction}
+
+
+NO_WEATHER = {"wind_ms": None, "wind_bft": None, "gust_ms": None, "gust_bft": None, "waves_m": None,
+              "status": "none", "forecast_hour_utc": None}
+
+
+def legs_split(path: list[list[float]], departure: pd.Timestamp, speed_kn: float, field: Field,
+               wind_limit_bft: int = ROUGH_WIND_BFT, waves_limit_m: float = ROUGH_WAVES_M,
+               leg_km: float = LEG_KM, hull: dict | None = None,
+               draft_m: float | None = None) -> tuple[list[dict], list[dict]]:
+    """(legs with weather, legs after the end of the forecast) at CALM-speed passing times
+    (departure + distance / speed). The second list has the same leg fields without weather
+    (status "none"), so a trip that runs past the forecast still gets a route; rule R-WX-04
+    then warns. A departure BEFORE the forecast starts is an error (RouteWeatherError): choose
+    another departure time. The route choice uses these legs; timed_legs() gives the
+    wind-adjusted times of the chosen route."""
+    geo = _geometry(path, leg_km)
+    km_per_h = speed_kn * 1.852
+    times = [departure + pd.Timedelta(hours=(g["from_km"] + g["to_km"]) / 2 / km_per_h) for g in geo]
+    starts = [departure + pd.Timedelta(hours=g["from_km"] / km_per_h) for g in geo]
+    inside = field.covers(times)
+    after = ~inside & np.asarray(pd.DatetimeIndex(times) > field.times[-1])
+    if (~inside & ~after).any():                    # before the forecast starts
+        field.hour_index(times)                      # raises with the clear message
+    idx = field.nearest([g["_mid_lat"] for g in geo], [g["_mid_lon"] for g in geo])
+    hours = field.hour_index([t for t, ok in zip(times, inside) if ok]) if inside.any() else []
+    legs, beyond = [], []
+    for k, (g, i) in enumerate(zip(geo, idx)):
+        base = {"leg": g["leg"], "from_km": round(g["from_km"], 1), "to_km": round(g["to_km"], 1),
+                "start_utc": starts[k].strftime("%Y-%m-%dT%H:%MZ"), "time_utc": times[k].strftime("%Y-%m-%dT%H:%MZ"),
+                "lat": g["lat"], "lon": g["lon"]}
+        if not inside[k]:
+            beyond.append({**base, **NO_WEATHER, "coords": g["coords"], **NO_RELATIVE_WIND, **NO_FORECAST_LOSS})
+            continue
+        w = _weather_at(field, i, hours[len(legs)], wind_limit_bft, waves_limit_m)
+        legs.append({**base, **{k2: v for k2, v in w.items() if k2 != "wind_dir_deg"},
+                     "coords": g["coords"], "wind_dir_deg": w["wind_dir_deg"]})
+    # The wind relative to the boat (heading, β, apparent wind), then the ESTIMATED speed loss
+    # (hull: the profile's; without one "not modelled"): added fields only, times unchanged.
+    legs = apparent_wind.leg_wind(legs, speed_kn * apparent_wind.KN_TO_MS)
+    return leg_speed_loss(legs, speed_kn, draft_m, hull), beyond
+
+
+def lookup_from(field: Field, wind_limit_bft: int = ROUGH_WIND_BFT, waves_limit_m: float = ROUGH_WAVES_M):
+    """The weather lookup for wind/eta.py: (lat, lon, time) -> the weather fields of the nearest
+    point and hour, plus "bn" (Beaufort, Kwon's input); None after the end of the forecast.
+    A time just before the first hour uses the first hour (legs_split() has already refused a
+    departure outside the forecast). Reads the field in memory only."""
+    def at(lat, lon, when):
+        when = pd.Timestamp(when)
+        if when > field.times[-1] + pd.Timedelta(minutes=30):
+            return None
+        when = max(when, field.times[0])
+        i = int(field.nearest([lat], [lon])[0])
+        w = _weather_at(field, i, int(field.hour_index([when])[0]), wind_limit_bft, waves_limit_m)
+        return {**w, "bn": w["wind_bft"]}
+    return at
+
+
+def cell_lookup(field: Field, cell_latlon, departure: pd.Timestamp,
+                wind_limit_bft: int = ROUGH_WIND_BFT, waves_limit_m: float = ROUGH_WAVES_M):
+    """The weather lookup for wind/time_routing.py: (grid square, hours after departure) -> the
+    weather of the square's nearest field point at the nearest forecast hour, with "bn" and
+    "rough" (wind above the limit or waves above the limit, as routing._rough_squares); None
+    after the end of the forecast. cell_latlon(cell) -> (lat, lon) of the square's centre.
+    Cached: the nearest point once per square, one dict per (field point, hour), so the search
+    reuses its speed for every square with the same weather. Reads the field in memory only."""
+    offset = (departure - field.times[0]) / pd.Timedelta(hours=1)
+    last = len(field.times) - 1
+    point_of, by_point = {}, {}
+
+    def at(cell, t):
+        h_float = offset + t
+        if h_float > last + 0.5:
+            return None
+        h = min(max(int(round(h_float)), 0), last)
+        i = point_of.get(cell)
+        if i is None:
+            lat, lon = cell_latlon(cell)
+            i = point_of[cell] = int(field.nearest([lat], [lon])[0])
+        w = by_point.get((i, h))
+        if w is None:
+            w = _weather_at(field, i, h, wind_limit_bft, waves_limit_m)
+            w = by_point[(i, h)] = {**w, "bn": w["wind_bft"], "rough": w["status"] == "red"}
+        return w
+    return at
+
+
+def timed_legs(path: list[list[float]], departure: pd.Timestamp, speed_kn: float, field: Field,
+               wind_limit_bft: int = ROUGH_WIND_BFT, waves_limit_m: float = ROUGH_WAVES_M,
+               leg_km: float = LEG_KM, hull: dict | None = None, draft_m: float | None = None) -> dict:
+    """The chosen route's legs with wind-adjusted times (wind/eta.py, step 3), for a vessel with
+    a speed-loss model; otherwise exactly legs_split(). Returns {"legs", "beyond", "delay_h",
+    "wind_delay_min", "basis", "reason", "calm_rough_count"}: delay_h is the extra time over the
+    calm ETA (0 without an estimate); wind_delay_min is None when no leg was estimated."""
+    calm_legs, calm_beyond = legs_split(path, departure, speed_kn, field, wind_limit_bft, waves_limit_m, leg_km,
+                                        hull, draft_m)          # also refuses a departure before the forecast
+    calm_rough = sum(g["status"] == "red" for g in calm_legs)
+    model = (hull or {}).get("speed_loss_model")
+    if model not in speed_loss.MODELS:
+        reason = (calm_legs[0]["loss_label"] if calm_legs else speed_loss.NOT_MODELLED)
+        return {"legs": calm_legs, "beyond": calm_beyond, "delay_h": 0.0, "wind_delay_min": None,
+                "basis": "calm", "reason": reason, "calm_rough_count": calm_rough}
+    geo = _geometry(path, leg_km)
+    walk = eta.leg_times(geo, departure, speed_kn, draft_m, hull, lookup_from(field, wind_limit_bft, waves_limit_m))
+    legs, beyond = [], []
+    for g in walk["legs"]:
+        leg = {k: v for k, v in g.items() if not k.startswith("_") and k not in ("start", "time", "forecast", "bn")}
+        leg.update({"from_km": round(g["from_km"], 1), "to_km": round(g["to_km"], 1),
+                    "start_utc": g["start"].strftime("%Y-%m-%dT%H:%MZ"), "time_utc": g["time"].strftime("%Y-%m-%dT%H:%MZ"),
+                    "start_h": round(g["start_h"], 5), "duration_h": round(g["duration_h"], 5)})
+        if g["forecast"]:
+            legs.append(leg)
+        else:
+            beyond.append({**leg, **NO_WEATHER})
+    return {"legs": legs, "beyond": beyond, "delay_h": walk["eta_hours"] - walk["calm_eta_hours"],
+            "wind_delay_min": walk["wind_delay_min"], "basis": walk["basis"], "reason": walk["reason"],
+            "calm_rough_count": calm_rough}
 
 
 def summarize(legs: list[dict]) -> dict:

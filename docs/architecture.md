@@ -89,7 +89,16 @@ Python tools do every calculation. The local LLM only picks which tools to call 
 
 | 46 | **Chat with a corridor selected** — fixed an HTTP 500: the chat passed the whole route (with its points) as settings to `voyage.corridors()`, so `routing.route()` got the points twice; `corridors()` now takes only route settings. A chosen candidate that can't be computed (e.g. no corridor for these points) gets a clear answer for route questions, and a note before sea-point answers. `/api/chat` never returns a bare 500: unexpected errors give JSON "Something went wrong answering this question; the error is logged." and the traceback goes to the server log and `reports/logs/chat_errors.log`; the page reads every response with `readJson()` (a readable message instead of a parser error) | ✅ Done |
 
-*Last updated: end of step 46.*
+| 47 | **Plan: wind resistance** — `docs/wind_resistance_plan.md` (approved): a pure-function package `wind/` in four build steps (apparent wind β / V_rel, Kwon speed loss with ∇ = C_B·L·B·T from the current draft, leg times and ETA, time-dependent Dijkstra behind a flag); new rule R-SPD-01; no code yet | 📝 Planned |
+
+| 48 | **Wind resistance step 1: apparent wind per leg** — new package `wind/` (pure functions, no project imports): `wind/apparent_wind.py` (`heading_deg`, `beta_deg` = true-wind angle to the bow, 0 = head wind, `v_rel` = apparent wind by vector sum, `relative_label` head / bow / beam / quarter / tail, `leg_wind`); the weather field gets the wind direction (where it comes FROM): real data `wind_direction_10m` from Open-Meteo (an old cache answer without it is fetched again), dummy data from the u / v components forecast with Holt-Winters (`tools._forecast_station_wind_uv`); every leg gets `wind_dir_deg`, `heading_deg`, `beta_deg`, `v_rel_ms`, `relative_wind` (shown in the Route tab, passage plan and chat Details tables; returned by the chat tool, explained, never computed by the LLM); leg times, ETAs and routes unchanged; `test_wind.py` | ✅ Done |
+
+| 49 | **Wind resistance step 2: estimated speed loss per leg** — `wind/speed_loss.py` (pure): `speed_loss()` is the only entry point, the model is chosen by the profile's `speed_loss_model` from `MODELS` (`kwon` now; another model = one function + one entry); Kwon (2008) with the published tables (JMSE 2025, Eq. (1)–(2), Tables 2–4), ∇ = C_B·L·B·T from the current draft, limits 0–50 % with `capped` (decision 5), "outside Kwon's range" for C_B outside 0.55–0.85, ballast below 0.75, Fn outside 0.05–0.30 or C_U ≤ 0 (decisions 8, 9); every result has the same keys and carries `model` and the label "estimated (Kwon 2008)"; profiles get `length_m`, `beam_m`, `load_condition`, `speed_loss_model` (validated in `rule_checker._check_profile`); `voyage.router_settings` passes the profile's `hull` to `routing.route`, every leg gets `loss_pct`, `v_eff_kn`, `capped`, `loss_model`, `loss_status` (estimated / outside_range / not_modelled / no_direction / no_forecast), `loss_label`; shown as "Speed loss (est.)" and "Speed through water (est.)" in the three legs tables, returned to the chat as estimates; leg times, ETAs and routes unchanged (step 3) | ✅ Done |
+
+| 50 | **Wind resistance step 3: wind-adjusted ETA** — `wind/eta.py` (pure): `leg_times()` walks the legs in order, each leg starts when the one before ends, its weather is looked up at that start time (`route_weather.lookup_from`, an index into the field in memory), its time = length / V_eff from `speed_loss()`; calm speed V0 (timing `calm_speed`) when there is no estimate; ETA = calm ETA + Σ extra time, so calm weather / no model / outside Kwon's range give exactly the calm ETA; `route_weather.timed_legs()`; `routing.route()` decides the path on calm-time legs as before, then times the chosen path: `eta_hours` / `eta_text` (est.), `calm_eta_hours`, `wind_delay_min` (None without an estimate), `eta_basis`; the rule checks use the timed legs, with a `timing_note` when they reach rough weather the route choice did not see; passage-plan waypoint ETAs from the leg times; candidates show "(est.)" and the calm ETA; new rule **R-SPD-01** (warn when a leg's loss hit the 50 % cap, not modelled without a model / outside Kwon's range); chat: one code-built sentence ("Estimated wind delay: about 42 min (mostly quarter wind, legs 1–7, 10–15).", "Wind effect not modelled for this vessel."); paths and distances unchanged | ✅ Done |
+| 51 | **Wind resistance step 4: time-dependent routing (developer flag)** — `wind/time_routing.py` (pure): `fastest_cells()` is a Dijkstra on `routing.Plan.graph` (every hard rule kept: depth / UKC, closed zones, buffers, wind farms, narrow passages) whose cost is travel time: each step's speed from `speed_loss()` with the weather of the square the boat steps into at its arrival time (`route_weather.cell_lookup`, cached per square and forecast hour); zone penalty and the weather-aware rough cost applied to time; `step_hours()`, `active()`. Only with `WEATHER_TIME_ROUTING=1` (`routing.TIME_ROUTING`, default off), weather on and an estimated speed loss; inside a 5 km corridor around the shortest route (`corridor_limited` + note when the path reaches its edge); straightening stays within 0.5 km of the grid path; the fastest route is timed with `wind/eta.py` and replaces the usual route only if at least 1 min faster (never worse); `route_mode`, `weather.fastest` ("fastest: saves N min vs shortest (est.)"); `explain()` row "+ time-optimal (wind)"; no step 3 timing note; voyage keeps the "Shortest" candidate shortest; chat: one code-built sentence ("Fastest route (est.): 12 km longer, but avoids head wind on the shortest route and arrives about 18 min earlier."); flag off: routes, ETAs and outputs unchanged | ✅ Done |
+
+*Last updated: end of step 51.*
 
 `experiments.py` doesn't change the diagrams. It imports `agent.py`, swaps the task, the system prompt
 or entries in `agent.TOOL_FUNCTIONS`, and redirects `write_report` to `reports/experiment_<scenario>.md`.
@@ -124,6 +133,7 @@ flowchart LR
     app["app.py<br/>FastAPI, 127.0.0.1:8000"]
     chat["chat.py<br/>topic gate + read-only<br/>tool loop + answer checks"]
     routing["routing.py<br/>0.5 km water grid, A*,<br/>depth + zone rules,<br/>km / nm / ETA / min depth<br/>(code only, no LLM)"]
+    windpkg["wind/apparent_wind.py: heading, β, apparent wind per leg<br/>wind/speed_loss.py: estimated speed loss (Kwon)<br/>wind/eta.py: leg times, ETA (est.)<br/>wind/time_routing.py: fastest route (flag)<br/>(pure functions)"]
     land[("data/land_kiel_bay.geojson<br/>Natural Earth land")]
     emodnet(["EMODnet Bathymetry WCS<br/>DTM, CC BY 4.0"])
     overpass(["OpenStreetMap Overpass<br/>restricted areas, ODbL"])
@@ -191,6 +201,7 @@ flowchart LR
     rulebook -->|"rules, profiles (read only)"| checker
     routedata -->|"bridge lines (read only)"| checker
     checker -->|"zones, depth, distances"| routing
+    routing -->|"legs (route_weather.legs_split)"| windpkg
     voyage --> checker
     voyage -->|"route(...) per candidate"| routing
     app -->|"GET /api/route (+ rule_check)<br/>/api/route_candidates (streamed)<br/>/api/passage_plan(.gpx)"| voyage
@@ -217,7 +228,7 @@ flowchart LR
     classDef done fill:#d4edda,stroke:#28a745,color:#155724
     classDef todo fill:#f1f3f5,stroke:#adb5bd,color:#495057,stroke-dasharray: 5 5
     classDef switchnode fill:#fff3cd,stroke:#d39e00,color:#664d03
-    class gen,data,tools,agent,llm,app,web,chat,compare,real,realdata,omcache,brightsky,openmeteo,outdummy,outreal,routing,land,emodnet,overpass,dlroute,routedata,rulebook,checker,voyage,orch,appr,plann,achk,expl,acmp,traces done
+    class gen,data,tools,agent,llm,app,web,chat,compare,real,realdata,omcache,brightsky,openmeteo,outdummy,outreal,routing,land,emodnet,overpass,dlroute,routedata,rulebook,checker,voyage,orch,appr,plann,achk,expl,acmp,traces,windpkg done
     class dsswitch switchnode
 ```
 

@@ -4,3 +4,4 @@ data/real/
 __pycache__/
 reports/agent_runs/
 reports/logs/chat_errors.log
+reports/logs/

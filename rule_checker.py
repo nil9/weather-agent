@@ -328,14 +328,72 @@ def check_route(result: dict, air_draught_m: float = DEFAULT_AIR_DRAUGHT_M,
             rows.append(_row(r, "warn" if edge_km < p["warn_within_km"] else "pass",
                              f"{edge_km:.1f} km from the routing-area edge",
                              f"≥ {p['warn_within_km']:g} km (a better route may leave the area)"))
+        elif rid == "R-SPD-01":
+            rows.append(_speed_loss_row(r, result))
         else:
             rows.append(_row(r, "not_modelled", detail="no check implemented"))
     rows.sort(key=lambda row: STATUS_ORDER[row["status"]])
     counts = {st: sum(row["status"] == st for row in rows) for st in STATUSES}
+    note = "Rules from docs/Ship_Voyage_Planning.pdf, checked in code. " + routing.NOT_FOR_NAVIGATION
+    tnote = timing_note(result)
     return {"rows": rows, "counts": counts,
             "blocking": [row["id"] for row in rows if row["status"] == "fail"],
             "warnings": [row["id"] for row in rows if row["status"] == "warn"],
-            "note": "Rules from docs/Ship_Voyage_Planning.pdf, checked in code. " + routing.NOT_FOR_NAVIGATION}
+            "timing_note": tnote, "note": (tnote + " " + note) if tnote else note}
+
+
+def _leg_ranges(numbers: list[int]) -> str:
+    """[4, 5, 6, 9] -> "4–6, 9"."""
+    out, start = [], None
+    for k, n in enumerate(numbers):
+        if start is None:
+            start = n
+        if k + 1 == len(numbers) or numbers[k + 1] != n + 1:
+            out.append(f"{start}–{n}" if n != start else f"{n}")
+            start = None
+    return ", ".join(out)
+
+
+def _speed_loss_row(r: dict, result: dict) -> dict:
+    """R-SPD-01 from the legs' estimated speed loss (wind/speed_loss.py, timed by wind/eta.py)."""
+    w = result.get("weather")
+    legs = (w or {}).get("legs") or []
+    if not w:
+        return _row(r, "not_modelled", detail="weather along the route is off")
+    if not legs:
+        return _row(r, "not_modelled", detail="no leg inside the forecast (see R-WX-04)")
+    statuses = {g.get("loss_status") for g in legs}
+    if "not_modelled" in statuses:
+        return _row(r, "not_modelled", detail=next(g["loss_label"] for g in legs if g.get("loss_status") == "not_modelled"))
+    estimated = [g for g in legs if g.get("loss_status") == "estimated"]
+    if not estimated:
+        out = next((g for g in legs if g.get("loss_status") == "outside_range"), legs[0])
+        return _row(r, "not_modelled", detail=out.get("loss_label") or "no estimate")
+    capped = [g["leg"] for g in estimated if g.get("capped")]
+    if capped:
+        legs_txt = _leg_ranges(capped)
+        return _row(r, "warn", f"estimated speed loss capped at 50 % on leg{'s' if len(capped) > 1 else ''} {legs_txt}; "
+                               "Kwon's model is outside its range here, so the real ETA may be later",
+                    "loss below the 50 % cap")
+    top = max(estimated, key=lambda g: g["loss_pct"])
+    delay = result.get("wind_delay_min")
+    return _row(r, "pass", f"estimated speed loss up to {top['loss_pct']:g} % (Kwon, leg {top['leg']})"
+                           + (f", estimated wind delay about {delay:.0f} min" if delay is not None else ""),
+                "loss below the 50 % cap")
+
+
+def timing_note(result: dict) -> str | None:
+    """A code-built note when the wind-adjusted timing puts more legs in rough weather than the
+    calm-speed timing the route choice used (wind plan step 3). None with time-dependent routing
+    (step 4, weather.time_routing): then the route choice saw the weather at the arrival times."""
+    w = result.get("weather") or {}
+    if w.get("calm_rough_count") is None or result.get("eta_basis") != "estimated" or w.get("time_routing"):
+        return None
+    extra = (w.get("rough_count") or 0) - w["calm_rough_count"]
+    if extra <= 0:
+        return None
+    return (f"With wind-adjusted timing, {extra} leg{'s' if extra > 1 else ''} reach rough weather that the route "
+            "choice did not see; time-dependent routing (step 4) will handle this.")
 
 
 # ---------------------------------------------------------------------------
@@ -343,7 +401,31 @@ def check_route(result: dict, air_draught_m: float = DEFAULT_AIR_DRAUGHT_M,
 # ---------------------------------------------------------------------------
 PROFILES_FILE = "vessel_profiles.yaml"
 PROFILE_FIELDS = ("label", "draft_m", "air_draught_m", "speed_kn", "wind_limit_bft", "gust_limit_bft",
-                  "waves_limit_m", "ukc_policy", "block_coefficient")
+                  "waves_limit_m", "ukc_policy", "block_coefficient", "length_m", "beam_m", "speed_loss_model")
+
+
+SPEED_LOSS_MODELS = ("kwon", "none")                # wind/speed_loss.py MODELS, plus "none"
+LOAD_CONDITIONS = ("laden", "ballast")
+
+
+def _check_profile(name: str, p: dict) -> None:
+    """RulebookError if a profile is incomplete or has an unknown value. The hull values for the
+    speed loss (docs/wind_resistance_plan.md step 2): length_m and beam_m > 0, speed_loss_model
+    kwon / none, load_condition laden / ballast (only checked for kwon; default laden)."""
+    missing = [f for f in PROFILE_FIELDS if p.get(f) is None]
+    if missing:
+        raise RulebookError(f"Vessel profile {name} lacks {missing}")
+    if p["ukc_policy"].get("type") not in ("fixed", "percent_of_draft"):
+        raise RulebookError(f"Vessel profile {name}: unknown UKC policy {p['ukc_policy']}")
+    for key in ("length_m", "beam_m"):
+        if not isinstance(p[key], (int, float)) or isinstance(p[key], bool) or p[key] <= 0:
+            raise RulebookError(f"Vessel profile {name}: {key} must be a positive number, not {p[key]!r}")
+    if p["speed_loss_model"] not in SPEED_LOSS_MODELS:
+        raise RulebookError(f"Vessel profile {name}: unknown speed_loss_model {p['speed_loss_model']!r}; "
+                            f"known: {list(SPEED_LOSS_MODELS)}")
+    if p["speed_loss_model"] == "kwon" and (p.get("load_condition") or "laden") not in LOAD_CONDITIONS:
+        raise RulebookError(f"Vessel profile {name}: unknown load_condition {p['load_condition']!r}; "
+                            f"known: {list(LOAD_CONDITIONS)}")
 
 
 @functools.lru_cache(maxsize=1)
@@ -355,11 +437,7 @@ def load_profiles() -> dict:
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     profiles = data.get("profiles") or {}
     for name, p in profiles.items():
-        missing = [f for f in PROFILE_FIELDS if p.get(f) is None]
-        if missing:
-            raise RulebookError(f"Vessel profile {name} lacks {missing}")
-        if p["ukc_policy"].get("type") not in ("fixed", "percent_of_draft"):
-            raise RulebookError(f"Vessel profile {name}: unknown UKC policy {p['ukc_policy']}")
+        _check_profile(name, p)
     if data.get("default") not in profiles:
         raise RulebookError("vessel_profiles.yaml: 'default' must name a profile")
     return {"profiles": profiles, "default": data["default"]}
@@ -383,4 +461,7 @@ def profile_settings(name: str) -> dict:
             "margin_m": ukc_margin(p["ukc_policy"], p["draft_m"]), "air_draught_m": p["air_draught_m"],
             "speed_kn": p["speed_kn"], "wind_limit_bft": p["wind_limit_bft"], "gust_limit_bft": p["gust_limit_bft"],
             "waves_limit_m": p["waves_limit_m"], "block_coefficient": p["block_coefficient"], "dwt": p.get("dwt"),
-            "ukc_policy": p["ukc_policy"], "squat_in_router": bool(p.get("squat_in_router"))}
+            "ukc_policy": p["ukc_policy"], "squat_in_router": bool(p.get("squat_in_router")),
+            # the hull for the speed-loss estimate (wind/speed_loss.py); load_condition only for kwon
+            "length_m": p["length_m"], "beam_m": p["beam_m"], "speed_loss_model": p["speed_loss_model"],
+            "load_condition": (p.get("load_condition") or "laden") if p["speed_loss_model"] == "kwon" else None}
