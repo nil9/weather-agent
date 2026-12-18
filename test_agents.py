@@ -21,7 +21,7 @@ clock.freeze_for_tests()       # "now" is fixed: the tests give the same result 
 import pandas as pd                                                 # noqa: E402
 import rule_checker                                                # noqa: E402
 import voyage                                                      # noqa: E402
-from agents import appraisal, checker, explainer, orchestrator, planner, schemas  # noqa: E402
+from agents import appraisal, checker, checks, explainer, orchestrator, planner, schemas  # noqa: E402
 from agents.context import Voyage                                  # noqa: E402
 
 failures = 0
@@ -246,6 +246,26 @@ check("explainer: a safety claim is refused, then (only problem left) its senten
       trace["status"] == "ok" and e.get("repaired") and any("claim safety" in p for p in e["problems"][0])
       and "safe route" not in trace["result"]["answer"], e.get("problems"))
 
+def explainer_exceed(extra):
+    def script(messages, n):
+        # 5 and 6 are in the input (the sailboat's R-WX-01 limit "≤ Beaufort 6 (caution from 5)"), the limit is
+        # right: only the exceed check refuses this sentence (Beaufort 5 can't exceed Beaufort 6)
+        r = json.loads(good_explainer(messages, n).choices[0].message.content)
+        return reply({**r, "explanation": r["explanation"] + " A wind of Beaufort 5 exceeds the limit of Beaufort 6."
+                      + extra})
+    return script
+trace, _ = run({"fake-explainer": explainer_exceed("")})
+e = step(trace, "explainer")
+check("explainer: a wrong exceed claim (twice) -> after the retry its sentence is removed, the run passes",
+      trace["status"] == "ok" and e.get("repaired") and len(e["problems"]) == 2
+      and all(p.startswith(checks.EXCEED_PROBLEM) for p in e["problems"][-1])
+      and len(e["removed_sentences"]) == 1 and "exceeds the limit" in e["removed_sentences"][0]
+      and "exceeds the limit" not in trace["result"]["answer"], (trace["status"], e.get("problems"), e.get("removed_sentences")))
+trace, _ = run({"fake-explainer": explainer_exceed(" It saves 37.5 minutes.")})
+e = step(trace, "explainer")
+check("explainer: exceed claim + another problem (invented number) -> nothing dropped, the run fails",
+      trace["status"] == "failed" and not e.get("repaired") and "removed_sentences" not in e, e.get("problems"))
+
 def explainer_claim_and_number(messages, n):
     r = json.loads(explainer_claim(messages, n).choices[0].message.content)
     return reply({**r, "explanation": r["explanation"] + " It saves 37.5 minutes."})
@@ -425,8 +445,8 @@ p_ = checks.exceed_problems(run_87ac, explainer.statuses_for(bug))
 check("exceed message quotes the phrase that matched", len(p_) == 1 and "'exceeding the limit of Beaufort 8'" in p_[0], p_)
 check("exceed message names the real status (warn = caution level)",
       "R-WX-01 is a warn because Beaufort 5 is at the caution level, not over the limit" in p_[0], p_)
-check("exceed message: same verdict with and without statuses", len(checks.exceed_problems(run_87ac)) == 1
-      and checks.only_strippable(p_))
+check("exceed message: same verdict with and without statuses; its own prefix (only the explainer repair drops it)",
+      len(checks.exceed_problems(run_87ac)) == 1 and p_[0].startswith(checks.EXCEED_PROBLEM) and not checks.only_strippable(p_))
 p_ = checks.exceed_problems("C2 has Beaufort 5, above the limit of Beaufort 8.", explainer.statuses_for(bug))
 check("exceed message names a pass (C2 passes R-WX-01)", len(p_) == 1 and "R-WX-01 passes: Beaufort 5 is within the limit" in p_[0]
       and "'above the limit of Beaufort 8'" in p_[0], p_)
@@ -461,6 +481,27 @@ for ok_text in ("Beaufort 9 exceeds the limit of Beaufort 8.", "Waves of 2 m exc
                 "The rule R-WX-01 is at the caution level with a maximum Beaufort 5 wind at 12:22 UTC, which is below "
                 "the limit of Beaufort 8 but still a concern."):
     check(f"exceed accepted: {ok_text[:60]!r}", checks.exceed_problems(ok_text, WARN_WX) == [])
+# Exceed claims about the wind with no numbers (run 110313-237c appraisal summary), negation, "Beaufort scale is N"
+NO_NUM = "The vessel will face a weather condition with wind exceeding the limit."
+p_ = checks.exceed_problems(NO_NUM, WARN_WX)
+check("no numbers: 'wind exceeding the limit' refused when R-WX-01 only warns", len(p_) == 1 and "R-WX-01 is a warn" in p_[0], p_)
+check("no numbers: refused when R-WX-01 passes too", checks.exceed_problems(NO_NUM, lambda s: {"R-WX-01": "pass"}) != [])
+check("no numbers: accepted when R-WX-01 fails", checks.exceed_problems(NO_NUM, lambda s: {"R-WX-01": "fail"}) == [])
+check("no numbers: gusts only -> R-WX-02's status", checks.exceed_problems(
+    "Gusts exceed the limit.", lambda s: {"R-WX-01": "warn", "R-WX-02": "fail"}) == [])
+check("no numbers: not about wind (depth) -> not this check", checks.exceed_problems(
+    "The passage zone and depth are above the limit.", WARN_WX) == [])
+for ok_text in ("Worst wind along the route is 5 bft, which is at the caution level but does not exceed the limit.",
+                "The vessel will face a weather condition with wind at the caution level but not exceeding the limit.",
+                "R-WX-01 shows that the maximum Beaufort scale is 5 at 12:10 UTC (leg 10), which is at the caution level, "
+                "not exceeding the limit of Beaufort 8.",
+                "The wind is never above the limit.", "The sea is not too rough for this vessel."):
+    check(f"negated exceed accepted: {ok_text[:70]!r}", checks.exceed_problems(ok_text, WARN_WX) == [])
+check("'Beaufort scale is 5' is read", checks.bft_values("The maximum Beaufort scale is 5 at 12:10 UTC.") == [5])
+check("'Beaufort scale is 5 ... above the limit of Beaufort 8' refused",
+      checks.exceed_problems("The maximum Beaufort scale is 5, which is above the limit of Beaufort 8.", WARN_WX) != [])
+check("the explainer's negation helper is the shared one", explainer._negation is checks.negation
+      and explainer.NEGATED is checks.NEGATED)
 check("'C1 avoids the R-WX-01 warning' refused (C1 has R-WX-01)",
       any("does not avoid R-WX-01" in p for p in explainer.claim_problems("C1 avoids the R-WX-01 warning.", bug)))
 check("'C2 avoids R-WX-01' is fine (it passes R-WX-01)", explainer.claim_problems("C2 avoids R-WX-01.", bug) == [])
@@ -569,6 +610,21 @@ p_ = appraisal.make_check(v)({"draft_m": 0, "required_depth_m": 0, "min_depth_m"
                               "concerns": [{"topic": "weather", "text": RUN1_AP}], "summary": "x"}, [], {"tool_calls": []})
 check("appraisal runs the exceed check too (run 1's '5 bft, which exceeds the limit of 8 bft')",
       any("does not exceed Beaufort 8" in x for x in p_), p_)
+# "0.55 m above the UKC" (runs 110313-237c ... 110626-8689): 0.55 is depth_margin_m, not UKC
+ABOVE_UKC = "Minimum depth is 0.55 m above the UKC, which is close to the limit."
+p_ = checks.ukc_margin_problems(ABOVE_UKC, 0.55, 2.3)
+check("'0.55 m above the UKC' refused (it's depth_margin_m)", len(p_) == 1 and "depth_margin_m" in p_[0]
+      and "ukc_m = 2.3 m" in p_[0], p_)
+check("'0.55 m over the under-keel clearance' refused too", checks.ukc_margin_problems(
+    "The depth is 0.55 m over the under-keel clearance.", 0.55, 2.3) != [])
+for ok_text in ("Minimum depth is 0.55 m above the required depth.", "The UKC is 2.3 m.",
+                "Minimum depth is 2.3 m above the keel (UKC 2.3 m)."):
+    check(f"UKC wording accepted: {ok_text!r}", checks.ukc_margin_problems(ok_text, 0.55, 2.3) == [])
+p_ = appraisal.make_check(v)({"draft_m": 0, "required_depth_m": 0, "min_depth_m": 0,
+                              "wind_limit_bft": 0, "worst_wind_bft": 0, "forecast_end_utc": "", "zones_avoided": [],
+                              "concerns": [{"topic": "depth", "text": f"Minimum depth is {d_['depth_margin_m']} m above the UKC."}],
+                              "summary": "x"}, [], {"tool_calls": []})
+check("appraisal runs the UKC check with its own depth_margin_m", any(x.startswith(checks.DEPTH_MIX_PROBLEM) for x in p_), p_)
 
 # R-WX wording: a number given as caution level / limit must be the rule's value (sailboat: caution 5, limit 6)
 SAIL_WX_ROWS = [{"id": "R-WX-01", "limit": "≤ Beaufort 6 (caution from 5)"}, {"id": "R-WX-02", "limit": "≤ Beaufort 8"},
@@ -691,6 +747,9 @@ check("page: comparison table (recommendation, suggestion, time, LLM calls)",
 check("page: the flexible departure window setting (0-48 h, default 12) and the suggestion line",
       'id="route-departure-window"' in page and '"departure_window_h", 0, 48' in page and 'value="12"' in page
       and "Suggestion (not instead of the requested departure)" in page)
+
+check("page: the agent panel says \"1 sentence removed by checks: '<sentence>'\" (trace removed_sentences)",
+      "step.removed_sentences" in page and "removed by checks: " in page and 'sentence${removed.length === 1 ? "" : "s"}' in page)
 
 # ---------------------------------------------------------------------------
 if "--live" in sys.argv:

@@ -110,13 +110,32 @@ def rule_id_problems(text: str) -> list[str]:
 # Claims about values and candidates must match the numbers in code
 # ---------------------------------------------------------------------------
 
+# Negation directly before a verb (tested on the sentence text before the match):
+# "does not / doesn't / never / cannot / fails to" (verb), or a negative subject:
+# "none of the candidates / neither of C1 and C2 / no candidate (can)" (none).
+_AUX = r"(?:(?:can|could|does|do|did|will|would)\s+)?"
+NEGATED = re.compile(
+    r"(?P<verb>(?:\bnot|n't|\bnever|\bcannot|\bfail(?:s|ed|ing)?\s+to)\s+)$"
+    r"|(?P<none>(?:\b(?:none|neither)(?:\s+of\s+(?:[\w'-]+\s+){1,4})?\s*" + _AUX + r""
+    r"|\bno\s+(?:other\s+)?(?:candidates?|routes?|variants?|options?)\s+" + _AUX + r"))$", re.I)
+
+
+def negation(sentence: str, m: re.Match) -> str | None:
+    """'verb' ("C1 does not pass"), 'none' ("none of the candidates pass") or None."""
+    n = NEGATED.search(sentence[:m.start()])
+    return None if n is None else ("verb" if n.group("verb") else "none")
+
+
 # "too rough" is an exceed claim too: rough = over the limit (route_weather's red legs).
+EXCEED_PROBLEM = "claims a value is over its limit"
 EXCEED = re.compile(r"\b(exceed\w*|surpass\w*|too rough|(above|over|beyond) (the|its|their|this) (\w+ )?limits?)\b", re.I)
-# A Beaufort value written any of these ways: "Beaufort 5", "Bft 5", "Beaufort scale of 5", "5 bft", "5 Beaufort".
-BFT = re.compile(r"\b(?:(?:Beaufort|Bft)(?:\s+scale\s+of)?\s*(?P<a>\d{1,2})\b|(?P<b>\d{1,2})\s*(?:bft|Beaufort)\b)", re.I)
+# A Beaufort value written any of these ways: "Beaufort 5", "Bft 5", "Beaufort scale of 5", "Beaufort scale is 5",
+# "5 bft", "5 Beaufort".
+BFT = re.compile(r"\b(?:(?:Beaufort|Bft)(?:\s+scale\s+(?:of|is))?\s*(?P<a>\d{1,2})\b|(?P<b>\d{1,2})\s*(?:bft|Beaufort)\b)", re.I)
 WAVE_M = re.compile(r"\b(\d+(?:\.\d+)?)\s*m\b")
 WAVE_SENTENCE = re.compile(r"\b(waves?|sea state)\b", re.I)
 NOT_WAVES = re.compile(r"\b(depth|deep|shallow\w*|ukc|under-keel|keel|draft|draught|clearance|km|nm)\b", re.I)
+WIND_SENTENCE = re.compile(r"\b(wind\w*|beaufort|bft|gusts?|R-WX-0[12])\b", re.I)
 
 WX_BFT_RULES = ("R-WX-01", "R-WX-02")    # the rules a Beaufort value is about (wind, gusts)
 WX_RULES = WX_BFT_RULES + ("R-WX-03",)   # + waves
@@ -137,15 +156,24 @@ def wave_values(sentence: str) -> list[float]:
     return [float(v) for v in WAVE_M.findall(sentence)]
 
 
-def exceed_problems(text: str, statuses=None) -> list[str]:
-    """'Beaufort 5 ... exceeding the limit of Beaufort 8': a value can't exceed a larger limit.
-    In a sentence that says something exceeds (or is "too rough"), the first Beaufort value must be
-    above the last; the same for the metre values of a sentence about waves.
-    statuses(sentence) -> {rule id: status} (optional): names the real status in the message, and
-    "too rough" for a weather rule that only warns or passes is refused even without two values."""
-    problems = []
+def _wind_rule(sentence: str) -> str:
+    named = [r for r in WX_BFT_RULES if r in sentence]
+    if named:
+        return named[0]
+    return "R-WX-02" if re.search(r"\bgusts?\b", sentence, re.I) and not re.search(r"\bwind\b", sentence, re.I) else "R-WX-01"
+
+
+def exceed_issues(text: str, statuses=None) -> list[tuple[str, str]]:
+    """(sentence, problem) for each sentence that wrongly says something exceeds its limit.
+    - 'Beaufort 5 ... exceeding the limit of Beaufort 8': in a sentence that says something exceeds
+      (or is "too rough"), the first Beaufort value must be above the last; the same for the metre
+      values of a sentence about waves.
+    - With statuses(sentence) -> {rule id: status}: "too rough", or an exceed claim about the wind
+      with fewer than two values, is refused when its R-WX rule only warns or passes.
+    A negated claim ("not exceeding the limit", "does not exceed") is not a claim."""
+    issues = []
     for sentence in chat._sentences(text):
-        m = EXCEED.search(sentence)
+        m = next((x for x in EXCEED.finditer(sentence) if negation(sentence, x) is None), None)
         if not m:
             continue
         phrase = sentence[m.start():].split(",")[0].split("(")[0].strip().rstrip(".")
@@ -157,17 +185,66 @@ def exceed_problems(text: str, statuses=None) -> list[str]:
                 rid = next((r for r in rules if r in sentence), rules[0])
                 why = ("; " + STATUS_WHY[status[rid]].format(rid=rid, v=fmt(values[0]))
                        if status.get(rid) in STATUS_WHY else "")
-                problems.append(f"{WORDING_PROBLEM}: '{phrase}' is wrong, {fmt(values[0])} does not exceed "
-                                f"{fmt(values[-1])}{why}")
+                issues.append((sentence, f"{EXCEED_PROBLEM}: '{phrase}' is wrong, {fmt(values[0])} does not exceed "
+                                         f"{fmt(values[-1])}{why}"))
                 found = True
                 break
-        rough = re.search(r"\btoo rough\b", sentence, re.I)
-        if rough and not found and status:
+        if found or not status:
+            continue
+        if m.group(0).lower() == "too rough":
             named = [r for r in WX_RULES if r in sentence]
             rid = named[0] if named else ("R-WX-03" if wave_values(sentence) and not bft_values(sentence) else "R-WX-01")
             if status.get(rid) in ("warn", "pass"):
-                problems.append(f"{WORDING_PROBLEM}: 'too rough' is wrong, {rid} is a {status[rid]}; rough means over "
-                                "the limit, so write the value and 'at the caution level' instead")
+                issues.append((sentence, f"{EXCEED_PROBLEM}: 'too rough' is wrong, {rid} is a {status[rid]}; rough "
+                                         "means over the limit, so write the value and 'at the caution level' instead"))
+        elif WIND_SENTENCE.search(sentence) and len(bft_values(sentence)) < 2:
+            rid = _wind_rule(sentence)
+            if status.get(rid) in ("warn", "pass"):
+                issues.append((sentence, f"{EXCEED_PROBLEM}: '{phrase}' is wrong, {rid} is a {status[rid]}: the wind "
+                                         "is not over the limit; write 'at the caution level' or 'within the limit'"))
+    return issues
+
+
+def exceed_problems(text: str, statuses=None) -> list[str]:
+    return [problem for _, problem in exceed_issues(text, statuses)]
+
+
+def drop_exceed_sentences(text: str, statuses=None) -> str:
+    """After the retry: drop the sentences that the exceed check refuses."""
+    bad = {s for s, _ in exceed_issues(text, statuses)}
+    return " ".join(s for s in chat._sentences(text) if s not in bad)
+
+
+def removed_sentences(before, after) -> list[str]:
+    """The sentences in the text fields of `before` that are gone from `after` (what a repair removed)."""
+    def texts(x):
+        if isinstance(x, str):
+            return [x]
+        if isinstance(x, dict):
+            return [t for v in x.values() for t in texts(v)]
+        if isinstance(x, list):
+            return [t for v in x for t in texts(v)]
+        return []
+    kept = {s for t in texts(after) for s in chat._sentences(t)}
+    return [s for t in texts(before) for s in chat._sentences(t) if s not in kept]
+
+
+# "Minimum depth is 0.55 m above the UKC": 0.55 is depth_margin_m (spare over the required depth), not UKC.
+DEPTH_MIX_PROBLEM = "depth margin called UKC"
+ABOVE_UKC = re.compile(r"(?P<n>\d+(?:\.\d+)?)\s*m\b(?:(?![.;]).){0,40}?\b(?:above|over|more than|beyond)\s+(?:the\s+)?"
+                       r"(?:minimum\s+)?(?:UKC|under-keel clearance)\b", re.I)
+
+
+def ukc_margin_problems(text: str, depth_margin_m, ukc_m) -> list[str]:
+    if depth_margin_m is None:
+        return []
+    problems = []
+    for m in ABOVE_UKC.finditer(text):
+        n = float(m["n"])
+        if abs(n - depth_margin_m) < 0.005 or abs(n - round(depth_margin_m, 1)) < 0.005:
+            problems.append(f"{DEPTH_MIX_PROBLEM}: '{m.group(0)}' is wrong: {n:g} m is depth_margin_m, the spare over "
+                            f"the required depth (which includes squat and margin); the UKC (water under the keel) "
+                            f"is ukc_m = {ukc_m:g} m")
     return problems
 
 

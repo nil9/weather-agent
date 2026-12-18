@@ -22,7 +22,7 @@ from typing import Callable
 from openai import APIError, APITimeoutError
 
 import agent as single_agent                    # the LLM client and run_tool() of agent.py
-from agents import schemas
+from agents import checks, schemas
 
 LLM_MAX_TOKENS = 700                            # one JSON hand-over or a few tool calls
 RESULT_IN_TRACE = 1500                          # tool results are shortened to this in the trace
@@ -159,7 +159,8 @@ def run(a: LLMAgent, input_obj: dict, deadline: float, client=None,
             if a.trace["retries"] >= 1:
                 fixed = a.repair(value, problems) if value is not None else None
                 if fixed is not None and not schemas.validate(fixed, a.schema) and not a.check(fixed, results, a.trace):
-                    a.trace.update({"output": fixed, "status": "ok", "repaired": True})
+                    a.trace.update({"output": fixed, "status": "ok", "repaired": True,
+                                    "removed_sentences": checks.removed_sentences(value, fixed)})
                     return fixed
                 raise StageFailed(a.name, "invalid hand-over after one retry", problems)
             a.trace["retries"] += 1

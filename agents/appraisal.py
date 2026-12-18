@@ -83,7 +83,9 @@ def facts(v: Voyage) -> dict:
     start, end = v.forecast_window
     gust_limit = v.settings.get("gust_limit_bft", rule_checker.DEFAULT_GUST_LIMIT_BFT)
     limits = w.get("limits") or {}
-    arrival = (pd.Timestamp(w["departure_utc"]) + pd.Timedelta(hours=r["eta_hours"])) if w.get("departure_utc") else None
+    # arrival to the minute, as shown (arrival_utc), so forecast_hours_after_arrival agrees with it
+    arrival = ((pd.Timestamp(w["departure_utc"]) + pd.Timedelta(hours=r["eta_hours"])).floor("min")
+               if w.get("departure_utc") else None)
     depth_step = next((row for row in v.explanation["detour"] if row["step"].startswith("+ depth")), None)
     out = {
         "vessel": {"profile": profile["label"] if profile else "custom settings (no profile)",
@@ -186,7 +188,8 @@ def make_check(v: Voyage):
         return (problems + checks.numbers_problems(text, results) + checks.claim_problems(text)
                 + checks.wording_problems(text, lambda sentence: flagged(v))
                 + checks.weather_value_problems(text, lambda sentence: weather_values(v))
-                + checks.exceed_problems(text, lambda sentence: statuses(v)))
+                + checks.exceed_problems(text, lambda sentence: statuses(v))
+                + checks.ukc_margin_problems(text, f["depth"]["depth_margin_m"], f["depth"]["ukc_m"]))
     return check
 
 

@@ -114,11 +114,7 @@ PASSES = re.compile(r"\b(pass\w*|meets?|compl(?:y|ies) with)\s+(?:the\s+)?(R-[A-
 # Negation directly before an AVOIDS / PASSES verb (tested on the sentence text before the match):
 # "does not / doesn't / never / cannot / fails to" (verb), or a negative subject:
 # "none of the candidates / neither of C1 and C2 / no candidate (can)" (none).
-_AUX = r"(?:(?:can|could|does|do|did|will|would)\s+)?"
-NEGATED = re.compile(
-    r"(?P<verb>(?:\bnot|n't|\bnever|\bcannot|\bfail(?:s|ed|ing)?\s+to)\s+)$"
-    r"|(?P<none>(?:\b(?:none|neither)(?:\s+of\s+(?:[\w'-]+\s+){1,4})?\s*" + _AUX + r""
-    r"|\bno\s+(?:other\s+)?(?:candidates?|routes?|variants?|options?)\s+" + _AUX + r"))$", re.I)
+NEGATED = checks.NEGATED                  # (moved to checks: the exceed check uses it too)
 # "C1 has fewer warnings than C2": (pattern, value per candidate, which way is "smaller")
 COMPARE = [
     (re.compile(r"\b(fewer|less|more)\s+warnings?\b.*?\bthan\s+(C\d+)", re.I), lambda c: len(c["warnings"])),
@@ -168,10 +164,7 @@ def claim_problems(text: str, checked: dict) -> list[str]:
     return problems
 
 
-def _negation(sentence: str, m: re.Match) -> str | None:
-    """'verb' ("C1 does not pass"), 'none' ("none of the candidates pass") or None."""
-    n = NEGATED.search(sentence[:m.start()])
-    return None if n is None else ("verb" if n.group("verb") else "none")
+_negation = checks.negation
 
 
 def _status(c: dict, rid: str) -> str:
@@ -241,11 +234,18 @@ def weather_values_for(checked: dict):
 
 def make_repair(checked: dict):
     def repair(out: dict, problems: list[str]) -> dict | None:
-        """After the retry, like the chat: if the ONLY problems left are safety claims or evaluative
-        words without a warn / fail status, drop those sentences; the rest is checked again."""
-        if not checks.only_strippable(problems):
-            return None
-        text = checks.drop_bad_sentences(out["explanation"], flagged_for(checked))
+        """After the retry, like the chat: if the ONLY problems left are safety claims, evaluative
+        words without a warn / fail status or values wrongly said to be over their limit (exceed
+        check), drop those sentences; the rest is checked again (every check)."""
+        exceed = [p for p in problems if p.startswith(checks.EXCEED_PROBLEM)]
+        others = [p for p in problems if p not in exceed]
+        if others and not checks.only_strippable(others):
+            return None                     # any other problem: no repair, the run fails
+        text = out["explanation"]
+        if others:
+            text = checks.drop_bad_sentences(text, flagged_for(checked))
+        if exceed:                          # a value wrongly said to be over its limit: drop that sentence
+            text = checks.drop_exceed_sentences(text, statuses_for(checked))
         # a dropped sentence may have been the only one citing a rule: keep the rules still cited
         return {**out, "explanation": text, "cited_rules": [r for r in out["cited_rules"] if r in text]}
     return repair

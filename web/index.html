@@ -1379,13 +1379,21 @@ function showAgentsButton() {
 
 function json(value) { return JSON.stringify(value, null, 1); }
 
+// "1 sentence removed by checks: '<sentence>'" (the repair after the retry; trace: removed_sentences)
+function removedText(step) {
+  const removed = step.removed_sentences || [];
+  if (!removed.length) return "claim sentence dropped";
+  return `${removed.length} sentence${removed.length === 1 ? "" : "s"} removed by checks: ` +
+    removed.map(t => `'${t}'`).join("; ");
+}
+
 function stepItem(step) {
   const li = el("li", step.status || "running");
   const details = el("details");
   const head = `${STEP_ICON[step.status] || "…"} ${AGENT_TITLE[step.agent] || step.agent}` +
     (step.model ? ` · ${step.model}` : "") + (step.seconds !== undefined ? ` · ${step.seconds} s` : "") +
     ` · ${step.llm_calls || 0} LLM call${step.llm_calls === 1 ? "" : "s"} · ${(step.tool_calls || []).length} tool call(s)` +
-    (step.retries ? ` · ${step.retries} retry` : "") + (step.repaired ? " · claim sentence dropped" : "") +
+    (step.retries ? ` · ${step.retries} retry` : "") + (step.repaired ? " · " + removedText(step) : "") +
     ((step.added_by_code || []).length ? ` · code added ${step.added_by_code.join(", ")} (the single-step set)` : "");
   details.append(el("summary", null, head));
   details.append(el("div", "meta", "Received:"), el("pre", null, json(step.input)));
