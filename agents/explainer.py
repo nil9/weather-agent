@@ -44,6 +44,8 @@ Write the recommendation for the skipper:
 - Every candidate lists its rules by status: fails, warnings, passed. Use evaluative words
   (exceeds, insufficient, too rough, too shallow, above the limit, critical ...) ONLY for a rule
   that is in that candidate's fails or warnings; otherwise state the value neutrally.
+- A warn on a weather rule (R-WX-*) means the caution level was reached, not that the limit was
+  exceeded; write 'at the caution level', never 'exceeds the limit', unless the rule fails.
 - If you use a word like critical, crucial or serious, name the rule id in that same sentence
   (e.g. "the critical rule R-WX-01").
 - Never write "no other warnings" or "no other fails": list the candidate's warnings and fails
@@ -85,7 +87,7 @@ def make_check(checked: dict):
                 problems.append(f"cited rule {rid} is not mentioned in the explanation")
         problems += counting_problems(text, next(c for c in checked["candidates"] if c["id"] == named))
         problems += checks.wording_problems(text, flagged_for(checked))
-        problems += checks.exceed_problems(text) + claim_problems(text, checked)
+        problems += checks.exceed_problems(text, statuses_for(checked)) + claim_problems(text, checked)
         return (problems + checks.rule_id_problems(text) + checks.numbers_problems(text, results)
                 + checks.claim_problems(text))
     return check
@@ -206,6 +208,18 @@ def flagged_for(checked: dict):
         ids = [i for i in CANDIDATE_ID.findall(sentence) if i in by_id] or [default]
         return {rid for i in ids for rid in by_id[i]["fails"] + by_id[i]["warnings"]}
     return flagged
+
+
+def statuses_for(checked: dict):
+    """sentence -> {rule id: status} of the first candidate it names (else the recommended one)."""
+    by_id = {c["id"]: c for c in checked["candidates"]}
+    default = checked["recommended_id"] or checked["least_bad_id"]
+
+    def statuses(sentence: str) -> dict[str, str]:
+        ids = [i for i in CANDIDATE_ID.findall(sentence) if i in by_id] or [default]
+        c = by_id[ids[0]]
+        return {rid: _status(c, rid) for rid in checks.WX_BFT_RULES}
+    return statuses
 
 
 def make_repair(checked: dict):

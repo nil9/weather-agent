@@ -114,13 +114,30 @@ EXCEED = re.compile(r"\b(exceed\w*|surpass\w*|(above|over|beyond) (the|its|their
 BFT = re.compile(r"\b(?:Beaufort|Bft)\s*(\d{1,2})\b", re.I)
 
 
-def exceed_problems(text: str) -> list[str]:
+WX_BFT_RULES = ("R-WX-01", "R-WX-02")    # the rules a Beaufort value is about (wind, gusts)
+STATUS_WHY = {
+    "warn": "{rid} is a warn because Beaufort {v} is at the caution level, not over the limit",
+    "pass": "{rid} passes: Beaufort {v} is within the limit",
+}
+
+
+def exceed_problems(text: str, statuses=None) -> list[str]:
     """'Beaufort 5 ... exceeding the limit of Beaufort 8': a value can't exceed a larger limit.
-    In a sentence that says something exceeds, the first Beaufort value must be above the last."""
+    In a sentence that says something exceeds, the first Beaufort value must be above the last.
+    statuses(sentence) -> {rule id: status} (optional) only makes the message name the real status
+    of the Beaufort rule; what is accepted or rejected doesn't depend on it."""
     problems = []
     for sentence in chat._sentences(text):
         values = [int(v) for v in BFT.findall(sentence)]
-        if EXCEED.search(sentence) and len(values) >= 2 and values[0] <= values[-1]:
-            problems.append(f"{WORDING_PROBLEM}: Beaufort {values[0]} does not exceed Beaufort {values[-1]} "
-                            f"(\"{sentence[:90]}\")")
+        m = EXCEED.search(sentence)
+        if m and len(values) >= 2 and values[0] <= values[-1]:
+            phrase = sentence[m.start():].split(",")[0].split("(")[0].strip().rstrip(".")
+            why = ""
+            if statuses is not None:
+                status = statuses(sentence)
+                rid = next((r for r in WX_BFT_RULES if r in sentence), WX_BFT_RULES[0])
+                if status.get(rid) in STATUS_WHY:
+                    why = "; " + STATUS_WHY[status[rid]].format(rid=rid, v=values[0])
+            problems.append(f"{WORDING_PROBLEM}: '{phrase}' is wrong, Beaufort {values[0]} does not exceed "
+                            f"Beaufort {values[-1]}{why}")
     return problems

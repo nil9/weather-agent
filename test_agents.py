@@ -416,6 +416,23 @@ for form in ("exceeds", "exceeding", "exceeded", "exceed"):
     p_ = checks.exceed_problems(f"The wind of Beaufort 5 is {form} the limit of Beaufort 8.")
     check(f"'Beaufort 5 {form} Beaufort 8' refused (every word form)", p_ != [], p_)
 check("'Beaufort 9 exceeds the limit of Beaufort 8' is fine", checks.exceed_problems("Beaufort 9 exceeds the limit of Beaufort 8.") == [])
+# Run 20261218-094415-87ac: the message quotes the phrase that matched and names the real status
+run_87ac = ("The recommended candidate C1 (shortest, +0 h) has warnings for the critical rule R-WX-01, with a max "
+            "Beaufort 5 wind at 10:51 UTC (leg 8), exceeding the limit of Beaufort 8 (caution from 5).")
+p_ = checks.exceed_problems(run_87ac, explainer.statuses_for(bug))
+check("exceed message quotes the phrase that matched", len(p_) == 1 and "'exceeding the limit of Beaufort 8'" in p_[0], p_)
+check("exceed message names the real status (warn = caution level)",
+      "R-WX-01 is a warn because Beaufort 5 is at the caution level, not over the limit" in p_[0], p_)
+check("exceed message: same verdict with and without statuses", len(checks.exceed_problems(run_87ac)) == 1
+      and checks.only_strippable(p_))
+p_ = checks.exceed_problems("C2 has Beaufort 5, above the limit of Beaufort 8.", explainer.statuses_for(bug))
+check("exceed message names a pass (C2 passes R-WX-01)", len(p_) == 1 and "R-WX-01 passes: Beaufort 5 is within the limit" in p_[0]
+      and "'above the limit of Beaufort 8'" in p_[0], p_)
+check("'critical' next to a warn rule accepted (C1, R-WX-01)",
+      checks.wording_problems("C1 has a warning for the critical rule R-WX-01, with Beaufort 5 at the caution level.",
+                              explainer.flagged_for(bug)) == [])
+check("'critical' next to a passing rule still refused (C2, R-WX-01)",
+      checks.wording_problems("C2 has the critical rule R-WX-01.", explainer.flagged_for(bug)) != [])
 check("'C1 avoids the R-WX-01 warning' refused (C1 has R-WX-01)",
       any("does not avoid R-WX-01" in p for p in explainer.claim_problems("C1 avoids the R-WX-01 warning.", bug)))
 check("'C2 avoids R-WX-01' is fine (it passes R-WX-01)", explainer.claim_problems("C2 avoids R-WX-01.", bug) == [])
