@@ -219,7 +219,7 @@ def statuses_for(checked: dict):
     def statuses(sentence: str) -> dict[str, str]:
         ids = [i for i in CANDIDATE_ID.findall(sentence) if i in by_id] or [default]
         c = by_id[ids[0]]
-        return {rid: _status(c, rid) for rid in checks.WX_BFT_RULES}
+        return {rid: _status(c, rid) for rid in checks.WX_RULES}
     return statuses
 
 

@@ -435,6 +435,32 @@ check("'critical' next to a warn rule accepted (C1, R-WX-01)",
                               explainer.flagged_for(bug)) == [])
 check("'critical' next to a passing rule still refused (C2, R-WX-01)",
       checks.wording_problems("C2 has the critical rule R-WX-01.", explainer.flagged_for(bug)) != [])
+# Runs 103755-744a (1) and 103922-6b51 / 103957-c382 (3, 4): values written "5 bft", "Beaufort scale of 5", and "too rough"
+WARN_WX = explainer.statuses_for(bug)                                  # C1: R-WX-01 warn
+RUN1_EX = ("The rule R-WX-01 is at the caution level with a maximum Beaufort scale of 5 at 12:09 UTC (leg 10), "
+           "which is above the limit of Beaufort 8 (caution from 5).")
+RUN1_AP = "Worst wind along the route is 5 bft, which exceeds the limit of 8 bft."
+RUN34 = ("The rule R-WX-01 is at the caution level with a maximum Beaufort scale of 5 at 12:21 UTC (leg 11), "
+         "which is too rough for the limit of Beaufort 8 (caution from 5).")
+for name, text in (("run 1 explainer ('Beaufort scale of 5 ... above the limit of Beaufort 8')", RUN1_EX),
+                   ("run 1 appraisal ('5 bft, which exceeds the limit of 8 bft')", RUN1_AP),
+                   ("runs 3/4 ('Beaufort scale of 5 ... too rough for the limit of Beaufort 8')", RUN34)):
+    p_ = checks.exceed_problems(text, WARN_WX)
+    check(f"exceed refused: {name}", len(p_) == 1 and "R-WX-01 is a warn" in p_[0], p_)
+check("Beaufort read in every form ('Beaufort 5', 'Bft 5', 'Beaufort scale of 5', '5 bft', '5 Beaufort')",
+      checks.bft_values("Beaufort 5, Bft 6, Beaufort scale of 7, 8 bft, 9 Beaufort.") == [5, 6, 7, 8, 9])
+check("'too rough' with one value refused when R-WX-01 only warns",
+      checks.exceed_problems("C1: Beaufort 5 is too rough.", WARN_WX) != [])
+check("'too rough' accepted when the rule fails", checks.exceed_problems(
+    "C1: Beaufort 9 is too rough.", lambda s: {"R-WX-01": "fail"}) == [])
+p_ = checks.exceed_problems("C1 has waves of 0.56 m, which exceed the limit of 4 m.", lambda s: {"R-WX-03": "pass"})
+check("waves: '0.56 m ... exceed the limit of 4 m' refused, names R-WX-03", len(p_) == 1 and "R-WX-03 passes" in p_[0], p_)
+for ok_text in ("Beaufort 9 exceeds the limit of Beaufort 8.", "Waves of 2 m exceed the limit of 1.5 m.",
+                "Worst wind along the route is 5 bft, which is below the limit but still a concern.",
+                "R-UKC-03 warns that the minimum UKC depth is 0.5 m more than required, which is below the 1 m limit.",
+                "The rule R-WX-01 is at the caution level with a maximum Beaufort 5 wind at 12:22 UTC, which is below "
+                "the limit of Beaufort 8 but still a concern."):
+    check(f"exceed accepted: {ok_text[:60]!r}", checks.exceed_problems(ok_text, WARN_WX) == [])
 check("'C1 avoids the R-WX-01 warning' refused (C1 has R-WX-01)",
       any("does not avoid R-WX-01" in p for p in explainer.claim_problems("C1 avoids the R-WX-01 warning.", bug)))
 check("'C2 avoids R-WX-01' is fine (it passes R-WX-01)", explainer.claim_problems("C2 avoids R-WX-01.", bug) == [])
@@ -535,6 +561,14 @@ check("appraisal: run 0ef1's '0.55m above required depth' passes once the tool g
       checks.numbers_problems("Minimum depth is 0.55m above required depth.", fake_depth) == [])
 check("appraisal: a wrong margin ('0.6m') is still refused",
       checks.numbers_problems("Minimum depth is 0.6m above required depth.", fake_depth) != [])
+check("appraisal prompt: ukc_m vs depth_margin_m explained, never mixed",
+      "ukc_m is the water under the keel" in appraisal.SYSTEM and "already includes squat and margin" in appraisal.SYSTEM
+      and "never mix them" in appraisal.SYSTEM)
+p_ = appraisal.make_check(v)({"draft_m": 0, "required_depth_m": 0, "min_depth_m": 0,
+                              "wind_limit_bft": 0, "worst_wind_bft": 0, "forecast_end_utc": "", "zones_avoided": [],
+                              "concerns": [{"topic": "weather", "text": RUN1_AP}], "summary": "x"}, [], {"tool_calls": []})
+check("appraisal runs the exceed check too (run 1's '5 bft, which exceeds the limit of 8 bft')",
+      any("does not exceed Beaufort 8" in x for x in p_), p_)
 
 # R-WX wording: a number given as caution level / limit must be the rule's value (sailboat: caution 5, limit 6)
 SAIL_WX_ROWS = [{"id": "R-WX-01", "limit": "≤ Beaufort 6 (caution from 5)"}, {"id": "R-WX-02", "limit": "≤ Beaufort 8"},

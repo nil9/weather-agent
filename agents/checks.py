@@ -110,36 +110,64 @@ def rule_id_problems(text: str) -> list[str]:
 # Claims about values and candidates must match the numbers in code
 # ---------------------------------------------------------------------------
 
-EXCEED = re.compile(r"\b(exceed\w*|surpass\w*|(above|over|beyond) (the|its|their|this) (\w+ )?limits?)\b", re.I)
-BFT = re.compile(r"\b(?:Beaufort|Bft)\s*(\d{1,2})\b", re.I)
-
+# "too rough" is an exceed claim too: rough = over the limit (route_weather's red legs).
+EXCEED = re.compile(r"\b(exceed\w*|surpass\w*|too rough|(above|over|beyond) (the|its|their|this) (\w+ )?limits?)\b", re.I)
+# A Beaufort value written any of these ways: "Beaufort 5", "Bft 5", "Beaufort scale of 5", "5 bft", "5 Beaufort".
+BFT = re.compile(r"\b(?:(?:Beaufort|Bft)(?:\s+scale\s+of)?\s*(?P<a>\d{1,2})\b|(?P<b>\d{1,2})\s*(?:bft|Beaufort)\b)", re.I)
+WAVE_M = re.compile(r"\b(\d+(?:\.\d+)?)\s*m\b")
+WAVE_SENTENCE = re.compile(r"\b(waves?|sea state)\b", re.I)
+NOT_WAVES = re.compile(r"\b(depth|deep|shallow\w*|ukc|under-keel|keel|draft|draught|clearance|km|nm)\b", re.I)
 
 WX_BFT_RULES = ("R-WX-01", "R-WX-02")    # the rules a Beaufort value is about (wind, gusts)
+WX_RULES = WX_BFT_RULES + ("R-WX-03",)   # + waves
 STATUS_WHY = {
-    "warn": "{rid} is a warn because Beaufort {v} is at the caution level, not over the limit",
-    "pass": "{rid} passes: Beaufort {v} is within the limit",
+    "warn": "{rid} is a warn because {v} is at the caution level, not over the limit",
+    "pass": "{rid} passes: {v} is within the limit",
 }
+
+
+def bft_values(sentence: str) -> list[int]:
+    return [int(m["a"] or m["b"]) for m in BFT.finditer(sentence)]
+
+
+def wave_values(sentence: str) -> list[float]:
+    """Metre values of a sentence about waves only (not depth / distance, where 'm' means something else)."""
+    if not WAVE_SENTENCE.search(sentence) or NOT_WAVES.search(sentence):
+        return []
+    return [float(v) for v in WAVE_M.findall(sentence)]
 
 
 def exceed_problems(text: str, statuses=None) -> list[str]:
     """'Beaufort 5 ... exceeding the limit of Beaufort 8': a value can't exceed a larger limit.
-    In a sentence that says something exceeds, the first Beaufort value must be above the last.
-    statuses(sentence) -> {rule id: status} (optional) only makes the message name the real status
-    of the Beaufort rule; what is accepted or rejected doesn't depend on it."""
+    In a sentence that says something exceeds (or is "too rough"), the first Beaufort value must be
+    above the last; the same for the metre values of a sentence about waves.
+    statuses(sentence) -> {rule id: status} (optional): names the real status in the message, and
+    "too rough" for a weather rule that only warns or passes is refused even without two values."""
     problems = []
     for sentence in chat._sentences(text):
-        values = [int(v) for v in BFT.findall(sentence)]
         m = EXCEED.search(sentence)
-        if m and len(values) >= 2 and values[0] <= values[-1]:
-            phrase = sentence[m.start():].split(",")[0].split("(")[0].strip().rstrip(".")
-            why = ""
-            if statuses is not None:
-                status = statuses(sentence)
-                rid = next((r for r in WX_BFT_RULES if r in sentence), WX_BFT_RULES[0])
-                if status.get(rid) in STATUS_WHY:
-                    why = "; " + STATUS_WHY[status[rid]].format(rid=rid, v=values[0])
-            problems.append(f"{WORDING_PROBLEM}: '{phrase}' is wrong, Beaufort {values[0]} does not exceed "
-                            f"Beaufort {values[-1]}{why}")
+        if not m:
+            continue
+        phrase = sentence[m.start():].split(",")[0].split("(")[0].strip().rstrip(".")
+        status = statuses(sentence) if statuses is not None else {}
+        found = False
+        for values, rules, fmt in ((bft_values(sentence), WX_BFT_RULES, lambda x: f"Beaufort {x:g}"),
+                                   (wave_values(sentence), ("R-WX-03",), lambda x: f"{x:g} m")):
+            if len(values) >= 2 and values[0] <= values[-1]:
+                rid = next((r for r in rules if r in sentence), rules[0])
+                why = ("; " + STATUS_WHY[status[rid]].format(rid=rid, v=fmt(values[0]))
+                       if status.get(rid) in STATUS_WHY else "")
+                problems.append(f"{WORDING_PROBLEM}: '{phrase}' is wrong, {fmt(values[0])} does not exceed "
+                                f"{fmt(values[-1])}{why}")
+                found = True
+                break
+        rough = re.search(r"\btoo rough\b", sentence, re.I)
+        if rough and not found and status:
+            named = [r for r in WX_RULES if r in sentence]
+            rid = named[0] if named else ("R-WX-03" if wave_values(sentence) and not bft_values(sentence) else "R-WX-01")
+            if status.get(rid) in ("warn", "pass"):
+                problems.append(f"{WORDING_PROBLEM}: 'too rough' is wrong, {rid} is a {status[rid]}; rough means over "
+                                "the limit, so write the value and 'at the caution level' instead")
     return problems
 
 

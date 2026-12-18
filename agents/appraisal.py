@@ -44,7 +44,9 @@ rule_status: pass / warn / fail for each rule behind its facts. Use evaluative w
 (insufficient, exceeds, too rough, too shallow, above the limit, critical ...) ONLY for a fact
 whose rule status is warn or fail; otherwise state the value neutrally. Differences are already
 computed (depth_margin_m, ukc_m, waves_margin_m, detour_km, forecast_hours_after_arrival): copy
-them, never subtract. Never write "safe",
+them, never subtract. ukc_m is the water under the keel (minimum depth minus draft);
+depth_margin_m is the spare over the required depth, which already includes squat and margin:
+never mix them (not "above the UKC"). Never write "safe",
 "ensure" or "guarantee": state the facts."""
 
 
@@ -183,7 +185,8 @@ def make_check(v: Voyage):
         text = " ".join([out["summary"], *(c["text"] for c in out["concerns"])])
         return (problems + checks.numbers_problems(text, results) + checks.claim_problems(text)
                 + checks.wording_problems(text, lambda sentence: flagged(v))
-                + checks.weather_value_problems(text, lambda sentence: weather_values(v)))
+                + checks.weather_value_problems(text, lambda sentence: weather_values(v))
+                + checks.exceed_problems(text, lambda sentence: statuses(v)))
     return check
 
 
