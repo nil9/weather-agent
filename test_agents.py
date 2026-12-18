@@ -18,6 +18,8 @@ import tools
 
 clock.freeze_for_tests()       # "now" is fixed: the tests give the same result on any day
 
+import pandas as pd                                                 # noqa: E402
+import rule_checker                                                # noqa: E402
 import voyage                                                      # noqa: E402
 from agents import appraisal, checker, explainer, orchestrator, planner, schemas  # noqa: E402
 from agents.context import Voyage                                  # noqa: E402
@@ -513,6 +515,68 @@ facts_v = appraisal.facts(v)
 check("every appraisal tool reports the rule status of its facts",
       all(isinstance(facts_v[p]["rule_status"], dict) and facts_v[p]["rule_status"] for p in appraisal.PART_RULES)
       and facts_v["depth"]["rule_status"]["R-UKC-01"] == "pass")
+
+# Differences computed in code, so the appraisal copies them (run 0ef1: it subtracted 7.8 - 7.25 itself)
+d_, w_, a_ = facts_v["depth"], facts_v["weather"], facts_v["area"]
+check("appraisal: depth_margin_m = min depth - required depth (2 decimals), ukc_m = min depth - draft",
+      d_["depth_margin_m"] == round(d_["min_depth_m"] - d_["required_depth_m"], 2)
+      and d_["ukc_m"] == round(d_["min_depth_m"] - facts_v["vessel"]["draft_m"], 2) and "spare_over_required_m" not in d_, d_)
+check("appraisal: detour_km = water route - straight line",
+      a_["detour_km"] == round(a_["shortest_water_route_km"] - a_["straight_line_km"], 2), a_)
+check("appraisal: waves_margin_m, arrival_utc and forecast_hours_after_arrival from code",
+      ((w_["waves_margin_m"] is None) == ((w_["worst"] or {}).get("waves_m") is None))
+      and (w_["waves_margin_m"] is None or w_["waves_margin_m"] == round(w_["limits"]["waves_limit_m"] - w_["worst"]["waves_m"], 2))
+      and (w_["arrival_utc"] is None or w_["forecast_hours_after_arrival"] == round(
+          (pd.Timestamp(w_["forecast_end_utc"]) - pd.Timestamp(w_["arrival_utc"])) / pd.Timedelta(hours=1), 1)), w_)
+check("appraisal: no wind / gust margins (small integers would be allowed everywhere)",
+      not any(k in w_ for k in ("wind_margin_bft", "gust_margin_bft")))
+fake_depth = [json.dumps({"min_depth_m": 7.8, "required_depth_m": 7.25, "depth_margin_m": round(7.8 - 7.25, 2)})]
+check("appraisal: run 0ef1's '0.55m above required depth' passes once the tool gives depth_margin_m",
+      checks.numbers_problems("Minimum depth is 0.55m above required depth.", fake_depth) == [])
+check("appraisal: a wrong margin ('0.6m') is still refused",
+      checks.numbers_problems("Minimum depth is 0.6m above required depth.", fake_depth) != [])
+
+# R-WX wording: a number given as caution level / limit must be the rule's value (sailboat: caution 5, limit 6)
+SAIL_WX_ROWS = [{"id": "R-WX-01", "limit": "≤ Beaufort 6 (caution from 5)"}, {"id": "R-WX-02", "limit": "≤ Beaufort 8"},
+                {"id": "R-WX-03", "limit": "≤ 1.5 m (caution from 1 m)"}]
+sail_wx = {"candidates": [{**bug["candidates"][0], "rules": SAIL_WX_ROWS}, {**bug["candidates"][1], "rules": []}],
+           "recommended_id": "C1", "least_bad_id": None}
+wv = explainer.weather_values_for(sail_wx)
+check("weather values parsed from rule_checker's limit text",
+      wv("C1.") == {"R-WX-01": {"limit": 6, "caution": 5}, "R-WX-02": {"limit": 8}, "R-WX-03": {"limit": 1.5, "caution": 1}}, wv("C1."))
+check("a candidate without R-WX rows (passed) gets the run's common values", wv("C2 is fine.") == wv("C1."))
+RUN2 = ("Candidate C1, the shortest route with a departure at 10:02 UTC on 2026-12-18, has two warnings: R-ZONE-03, which "
+        "indicates passage is allowed but requires checking firing notices, and R-WX-01, which shows the maximum Beaufort "
+        "scale of 5 at 11:44 UTC during leg 7, at the caution level of 6. The critical rule R-WX-01 is close to its limit, "
+        "as it warns of a Beaufort 5 wind, which is just below the caution threshold of 6.")
+RUN4 = ("The recommended candidate C1 (shortest, +0 h) has no failed rules but has two warnings: the critical rule R-WX-01 "
+        "is at the caution level with a maximum Beaufort 5 wind at 11:45 UTC (leg 7), and R-ZONE-03 warns that the passage "
+        "passes SCHOEN, MCM 3. These warnings indicate that the weather conditions and firing notices should be closely monitored.")
+p_ = checks.weather_value_problems(RUN2, wv)
+check("run 2 refused: 'caution level of 6' and 'caution threshold of 6' (caution is from Beaufort 5)",
+      len(p_) == 2 and "'caution level of 6'" in p_[0] and "'caution threshold of 6'" in p_[1]
+      and not checks.only_strippable(p_), p_)
+check("run 4 accepted ('at the caution level with a maximum Beaufort 5')", checks.weather_value_problems(RUN4, wv) == [])
+for ok_text in ("R-WX-01 warns: max Beaufort 5, limit of Beaufort 6 (caution from 5).",
+                "Gusts reach Beaufort 7, below the gust limit of Beaufort 8.",
+                "Waves reach 1.2 m, above the caution level of 1 m.",
+                "The required depth limit is 7.25 m."):
+    check(f"caution / limit accepted: {ok_text!r}", checks.weather_value_problems(ok_text, wv) == [])
+for bad_text in ("The wind reaches Beaufort 5, below the limit of Beaufort 8.",
+                 "Waves reach 1.2 m, above the caution level of 1.2 m."):
+    check(f"caution / limit refused: {bad_text!r}", checks.weather_value_problems(bad_text, wv) != [])
+COAST_WX = [{"id": "R-WX-01", "limit": "≤ Beaufort 8 (caution from 5)"}]
+check("coaster: the 87ac limit part and the appraisal's 'below the limit of 8 bft' accepted",
+      checks.weather_value_problems("C1 has a max Beaufort 5 wind, limit of Beaufort 8 (caution from 5). "
+                                    "Worst wind along the route is 5 bft, below the limit of 8 bft.",
+                                    lambda s: checks.weather_values_from_rows(COAST_WX)) == [])
+real_rows = rule_checker.check_route(v.shortest, **voyage.vessel_args("small_sailboat"))["rows"]
+check("the parse matches rule_checker's real R-WX rows (a format change can't turn the check off)",
+      all(r["id"] in checks.weather_values_from_rows(real_rows) for r in real_rows
+          if r["id"] in ("R-WX-01", "R-WX-02", "R-WX-03") and r["status"] != "not_modelled"),
+      [r for r in real_rows if r["id"].startswith("R-WX")])
+check("appraisal uses the same check with the shortest route's values",
+      appraisal.weather_values(v) == checks.weather_values_from_rows(v.shortest_rules["rows"]))
 
 print("\n=== Phase 2: visible trace (progress events, endpoint, page) ===")
 evs = list(orchestrator.events(REQUEST, client=FakeClient(GOOD), models=MODELS, save=False))

@@ -88,6 +88,7 @@ def make_check(checked: dict):
         problems += counting_problems(text, next(c for c in checked["candidates"] if c["id"] == named))
         problems += checks.wording_problems(text, flagged_for(checked))
         problems += checks.exceed_problems(text, statuses_for(checked)) + claim_problems(text, checked)
+        problems += checks.weather_value_problems(text, weather_values_for(checked))
         return (problems + checks.rule_id_problems(text) + checks.numbers_problems(text, results)
                 + checks.claim_problems(text))
     return check
@@ -220,6 +221,22 @@ def statuses_for(checked: dict):
         c = by_id[ids[0]]
         return {rid: _status(c, rid) for rid in checks.WX_BFT_RULES}
     return statuses
+
+
+def weather_values_for(checked: dict):
+    """sentence -> {rule id: {"limit", "caution"}} of the candidate it names (else the recommended one),
+    from its R-WX rule rows. A passed rule has no row; every candidate has the same limits (one request),
+    so another candidate's row fills in."""
+    by_id = {c["id"]: c for c in checked["candidates"]}
+    default = checked["recommended_id"] or checked["least_bad_id"]
+    common = {}
+    for c in checked["candidates"]:
+        common.update(checks.weather_values_from_rows(c.get("rules", [])))
+
+    def values(sentence: str) -> dict:
+        ids = [i for i in CANDIDATE_ID.findall(sentence) if i in by_id] or [default]
+        return {**common, **checks.weather_values_from_rows(by_id[ids[0]].get("rules", []))}
+    return values
 
 
 def make_repair(checked: dict):

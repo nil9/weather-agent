@@ -141,3 +141,70 @@ def exceed_problems(text: str, statuses=None) -> list[str]:
             problems.append(f"{WORDING_PROBLEM}: '{phrase}' is wrong, Beaufort {values[0]} does not exceed "
                             f"Beaufort {values[-1]}{why}")
     return problems
+
+
+# ---------------------------------------------------------------------------
+# Numbers given as a weather rule's "caution level" or "limit" must be that rule's values
+# ---------------------------------------------------------------------------
+
+WEATHER_VALUE_PROBLEM = "wrong caution level / limit for a weather rule"
+_NUM = r"(?P<bft>Beaufort|Bft)?\s*(?P<n>\d+(?:\.\d+)?)\s*(?P<unit>bft|beaufort|m)?\b"
+CAUTION_NUM = re.compile(r"\bcaution(?:ary)?(?:\s+(?:level|threshold|limit|value|point))?\s*(?:of|at|from|is|:)?\s*" + _NUM, re.I)
+LIMIT_NUM = re.compile(r"(?<!caution )\blimits?\s*(?:of|is|at|:)?\s*" + _NUM, re.I)
+LIMIT_BEFORE = re.compile(r"\b(?P<bft>Beaufort|Bft)\s*(?P<n>\d+)\s+limit\b", re.I)
+WEATHER_TOPIC = re.compile(r"\b(wind\w*|beaufort|bft|gusts?|waves?|sea state|R-WX-0\d)\b", re.I)
+GUST = re.compile(r"\bgusts?\b", re.I)
+WAVES = re.compile(r"\b(waves?|sea state)\b", re.I)
+# R-WX rows of rule_checker: "≤ Beaufort 6 (caution from 5)", "≤ Beaufort 8", "≤ 1.5 m (caution from 1 m)"
+WX_LIMIT_TEXT = re.compile(r"≤\s*(?:Beaufort\s*)?(?P<limit>\d+(?:\.\d+)?)(?:\s*m)?(?:\s*\(caution from (?P<caution>\d+(?:\.\d+)?)(?:\s*m)?\))?")
+
+
+def weather_values_from_rows(rows: list[dict]) -> dict[str, dict[str, float]]:
+    """{rule id: {"limit": x, "caution": y}} from a candidate's R-WX-01/02/03 rule rows (text written by
+    rule_checker). A rule without a row (no forecast) has no values, so its numbers aren't checked."""
+    out = {}
+    for row in rows:
+        if row.get("id") in ("R-WX-01", "R-WX-02", "R-WX-03") and row.get("limit"):
+            m = WX_LIMIT_TEXT.search(row["limit"])
+            if m:
+                out[row["id"]] = {"limit": float(m["limit"]),
+                                  **({"caution": float(m["caution"])} if m["caution"] else {})}
+    return out
+
+
+def _weather_rules_for(sentence: str, unit: str) -> list[str]:
+    """The weather rules a number with this unit ('bft' / 'm') can be about in this sentence."""
+    fits = ("R-WX-03",) if unit == "m" else ("R-WX-01", "R-WX-02")
+    named = [r for r in RULE_ID.findall(sentence) if r in fits]
+    if named:
+        return named
+    if unit == "m":
+        return ["R-WX-03"]
+    return ["R-WX-01", "R-WX-02"] if GUST.search(sentence) else ["R-WX-01"]
+
+
+def weather_value_problems(text: str, values_for, who: str = "") -> list[str]:
+    """'caution level of 6' / 'limit of Beaufort 8' must equal the rule's caution value / limit.
+    values_for(sentence) -> {rule id: {"limit": x, "caution": y}} for the candidate the sentence is about."""
+    problems = []
+    for sentence in chat._sentences(text):
+        if not WEATHER_TOPIC.search(sentence):
+            continue
+        values = values_for(sentence)
+        claims = [("caution", m) for m in CAUTION_NUM.finditer(sentence)]
+        claims += [("limit", m) for m in LIMIT_NUM.finditer(sentence)] + [("limit", m) for m in LIMIT_BEFORE.finditer(sentence)]
+        for kind, m in claims:
+            unit = ("m" if (m.groupdict().get("unit") or "").lower() == "m" else "bft" if m["bft"] or m.groupdict().get("unit")
+                    else "m" if WAVES.search(sentence) and not re.search(r"\b(wind|beaufort|bft|gusts?)\b", sentence, re.I)
+                    else "bft")
+            rules = [r for r in _weather_rules_for(sentence, unit) if kind in values.get(r, {})]
+            if not rules:
+                continue                    # no such value for these rules (e.g. gusts have no caution level)
+            n = float(m["n"])
+            if any(abs(values[r][kind] - n) < 1e-9 for r in rules):
+                continue
+            real = "; ".join(f"{r}: " + ", ".join(f"{k} {'Beaufort ' if unit == 'bft' else ''}{v:g}{' m' if unit == 'm' else ''}"
+                                                   for k, v in sorted(values[r].items())) for r in rules)
+            problems.append(f"{WEATHER_VALUE_PROBLEM}: '{m.group(0).strip()}' is wrong{' for ' + who if who else ''} "
+                            f"({real}); copy the caution level and limit from the input")
+    return problems
