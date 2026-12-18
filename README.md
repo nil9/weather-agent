@@ -46,7 +46,7 @@ python app.py
 python download_routing_data.py
 python test_routing.py
 python test_route_weather.py                 # weather along the route (offline fixture)
-python test_wind.py                          # wind/ package: apparent wind, speed loss, ETA (pure functions)
+python test_wind.py                          # wind/ package: apparent wind, speed loss, ETA, time routing (pure)
 python test_voyage.py                        # rulebook, rule check, profiles, candidates, passage plan
 
 # 7. Optional: real observations instead of the dummy data (internet needed, no API key)
@@ -133,8 +133,13 @@ large ship each leg also shows the **estimated speed loss** and speed through th
 wind-adjusted (`wind/eta.py`: each leg starts when the one before ends and takes the weather of
 that time); the route summary shows "ETA … (est.) · calm: … · wind delay … min", rule R-SPD-01 warns
 when the loss had to be capped at 50 %, and the chat adds one sentence such as "Estimated wind
-delay: about 42 min (mostly quarter wind, legs 1–7, 10–15)." Routes themselves don't change yet
-(time-dependent routing is step 4 of `docs/wind_resistance_plan.md`).
+delay: about 42 min (mostly quarter wind, legs 1–7, 10–15)." Routes are still chosen by distance,
+unless the developer setting **`WEATHER_TIME_ROUTING=1`** is set (off by default, no Route-tab switch
+yet): then, with weather on and a vessel whose speed loss is estimated, `wind/time_routing.py`
+searches the **fastest** route (travel time with the weather at the arrival time, within 5 km of the
+shortest route, every depth / zone / buffer rule kept); it replaces the usual route only if it is at
+least 1 min faster (est.), and the chat explains it in one sentence such as "Fastest route (est.):
+12 km longer, but avoids head wind on the shortest route and arrives about 18 min earlier."
 In the Ask tab, questions about the weather along the route are answered in code (no LLM). The first
 sentence answers the question itself: "Will there be a storm along the way?" → "No storm expected:
 strongest is Beaufort 5 (gusts Beaufort 6) at 15:39 UTC on leg 3." (storm = Beaufort 10+, gale = 8+,

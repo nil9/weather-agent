@@ -216,6 +216,25 @@ summ = voyage.summarize("shortest", "Shortest", co_route)
 check("candidate summary: eta_estimated, calm ETA and wind delay", summ["eta_estimated"] and summ["calm_eta_text"]
       and summ["wind_delay_min"] == co_route["wind_delay_min"])
 
+# Wind plan step 4 (developer flag routing.TIME_ROUTING): the "shortest" candidate stays shortest.
+check("flag off: the candidate settings are unchanged (no time_routing key)",
+      "time_routing" not in voyage.candidate_settings("shortest", prof_settings("coaster"), KIEL_FEHMARN)
+      and "time_routing" not in voyage.candidate_settings("balanced", prof_settings("coaster"), KIEL_FEHMARN))
+routing.TIME_ROUTING = True
+try:
+    sh_settings = voyage.candidate_settings("shortest", prof_settings("coaster"), KIEL_FEHMARN)
+    sh_on = voyage.checked_route(*KIEL_FEHMARN, sh_settings)
+    bal_on = voyage.candidate_settings("balanced", prof_settings("coaster"), KIEL_FEHMARN)
+finally:
+    routing.TIME_ROUTING = False
+check("flag on: the shortest candidate turns time routing off and is the same route as with the flag off",
+      sh_settings["time_routing"] is False and "time_routing" not in bal_on and "route_mode" not in sh_on
+      and sh_on["path"] == co_route["path"] and sh_on["eta_hours"] == co_route["eta_hours"])
+check("fastest label: 'Balanced (weather-aware)' -> 'Balanced (weather-aware, fastest with wind)' only for a fastest route",
+      voyage.fastest_label("Balanced (weather-aware)", {"route_mode": "fastest"}) == "Balanced (weather-aware, fastest with wind)"
+      and voyage.fastest_label("Balanced (weather-aware)", {"route_mode": "shortest"}) == "Balanced (weather-aware)"
+      and voyage.fastest_label("Balanced (weather-aware)", {}) == "Balanced (weather-aware)")
+
 SPD = rule_checker.rule("R-SPD-01")
 
 

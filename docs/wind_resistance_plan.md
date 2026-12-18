@@ -1,7 +1,7 @@
 # Plan: wind resistance (`wind/` package)
 
 Status: **plan approved** (with decisions 1–10 below). **Steps 1 and 2 built** (2026-12-15),
-**step 3 built** (2026-12-16); step 4 not yet. Each step below is one build step; only the step that is asked for gets built.
+**step 3 built** (2026-12-16), **step 4 built** (2026-12-17, behind the developer flag). Each step below is one build step; only the step that is asked for gets built.
 
 ## Goal
 
@@ -401,7 +401,69 @@ Integration:
 
 ---
 
-## Step 4: `time_routing.py`: Dijkstra with time as the cost (behind a flag)
+## Step 4: `time_routing.py`: Dijkstra with time as the cost (behind a flag) ✅ built
+
+**As built (2026-12-17):**
+- **Flag:** `routing.TIME_ROUTING` (`WEATHER_TIME_ROUTING=1`), plus a `route(time_routing=...)`
+  parameter (None = the flag). Active only with weather on ("show" or "aware") and an
+  ESTIMATED speed loss (`time_routing.active()`: a model, inside Kwon's range). Otherwise
+  `route()` runs the step 3 code and returns exactly the step 3 dict (no new keys). Not for
+  alternative corridors (`avoid_paths`): their avoid band would be lost.
+- **Signatures, small deviations from the table below:**
+  - `step_hours(length_km, heading_deg, weather, speed_kn, draft_m, profile)` takes the
+    weather dict, so it stays pure. The time lookup is the caller's.
+  - `fastest_cells(indptr, indices, weights_km, cols, cell_km, start, goal, speed_kn, draft_m,
+    profile, lookup, allowed, rough_penalty)` takes the CSR arrays of `Plan.graph`.
+    `lookup(cell, t)` uses t in hours after departure.
+- **Hard rules:** the search uses only the steps of `Plan.graph`, so depth / UKC, closed zones,
+  buffers, wind farms, narrow passages and no corner cutting are all kept.
+- **Cost vs real time:**
+  - **Cost:** real step time × (weight_km / step_km), i.e. the zone penalty factor applied to
+    time, × (1 + rough_penalty) INTO a square that is rough at the arrival time. Aware mode
+    only, the same `ROUGH_PENALTY` as before: rough weather is a cost, not a block.
+  - **Real time:** each square carries both values. The real arrival time is used for the
+    weather lookups.
+- **Arrival lookup:** a step's weather is the square's at t_u. If t_u + dt falls in another
+  forecast hour, it is computed again with the arrival hour's weather.
+  `route_weather.cell_lookup` caches the nearest field point per square and one dict per
+  (field point, hour), so the speed per (weather, step direction) is computed once.
+- **Corridor:** `TIME_CORRIDOR_KM = 5` around the shortest route (`avoid_band`). If a path square
+  has a usable neighbour outside the corridor: `fastest.corridor_limited` and the note "fastest
+  search was limited to 5 km around the shortest route; a faster route further away may exist".
+- **Field:** the search uses the corridor field (as "aware"). In show mode that field is fetched
+  for the search, and today's path is timed on it too, so the comparison uses the same weather.
+- **Straightening:** `_best_line` with a guard: a shortcut must stay within `TIME_SMOOTH_KM = 0.5`
+  of the grid path (a grid mask). Straightening removes the zigzag but can't pull a wind detour
+  back onto the direct line.
+- **Never worse:** the straightened fastest route is timed with `wind/eta.py` (step 3). It
+  replaces the usual route only if its ETA is at least `FASTEST_MIN_GAIN_MIN = 1` min lower
+  (aware mode: and not more rough legs). Otherwise the usual route stays (`route_mode`
+  "shortest", with a note). So calm weather gives exactly today's route.
+- **Grid vs legs:** the search sees the weather per 0.25 km square, the ETA per 3 km leg (step
+  3).
+  - **Near a weather boundary the two can differ:** the search may run just past the edge of a
+    narrow band of head wind where its squares are calm, while the 3 km legs still see the head
+    wind.
+  - **Then the never-worse rule keeps the usual route.** `fastest.search_eta_hours` shows the
+    search's own estimate next to the decisive ETA.
+- **Result:**
+  - `route_mode` ("fastest" / "shortest"), `weather.time_routing`
+  - `weather.fastest`: `saves_min`, `extra_km`, the shortest route's timed ETA,
+    `avoided_wind`, `search_eta_hours`, `expanded`, `search_s`, `corridor_limited`, `notes`,
+    `text` "fastest: saves N min vs shortest (est.)"
+  - The step 3 `timing_note` is not given (the choice saw the arrival-time weather).
+- **`explain()`:** the buffer step is computed by distance. A new row "+ time-optimal (wind)"
+  gets the extra km and "arrives about N min earlier than the shortest route (est.)".
+- **voyage:** with the flag on, the "Shortest" candidate passes `time_routing=False`; balanced /
+  safest may become fastest routes (label "…, fastest with wind"). Ranking unchanged.
+- **chat:** `fastest_sentence()` is code-built from the tool's numbers, in the route-weather and
+  why-route answers. The tools return `route_mode` / `fastest` only when the search ran. The tool
+  description was not changed, because a description change had moved the model's tool choice
+  before.
+- **web:** the route summary adds the `fastest.text`.
+- **Time:** the search takes about 0.1–0.15 s; a route with the flag on takes 0.35–0.6 s (flag
+  off 0.14–0.25 s) on the baseline trips.
+
 
 **What it computes.** A route that is fastest, not shortest. Each step's cost is its travel
 time at the effective speed, using the weather at the time the boat reaches it. Each square's

@@ -909,9 +909,11 @@ const SPEED_LOSS_NOTE = "Speed loss and speed through the water: estimated with 
   "Beaufort force, the relative wind β and the hull; the ETA (est.) and the leg times include them.";
 // The route's ETA line: the wind-adjusted ETA (wind/eta.py, an estimate) with the calm ETA and the
 // delay, when the route was computed at this speed; otherwise the calm ETA as before.
+// With time-dependent routing (wind plan step 4, developer flag) the gain over the shortest route is added.
 function routeEtaLine(r, speed) {
   if (r.eta_basis === "estimated" && r.speed_kn === speed)
-    return `ETA ${r.eta_text} (est.) · calm: ${etaText(r.calm_eta_hours)} · wind delay ${Math.round(r.wind_delay_min)} min at ${speed} knots`;
+    return `ETA ${r.eta_text} (est.) · calm: ${etaText(r.calm_eta_hours)} · wind delay ${Math.round(r.wind_delay_min)} min at ${speed} knots` +
+      (r.route_mode && r.weather && r.weather.fastest ? ` · ${r.weather.fastest.text}` : "");
   return `ETA ${etaText(r.distance_nm / speed)} at ${speed} knots` +
     (r.weather && r.speed_kn === speed ? " · wind effect not modelled" + (r.eta_basis_reason ? ` (${r.eta_basis_reason})` : "") : "");
 }

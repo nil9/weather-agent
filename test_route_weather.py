@@ -6,6 +6,7 @@ in data/ are used as in test_routing.py.
 """
 import json
 import math
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -176,7 +177,8 @@ late.waves_m[:, :] = 0.5
 late.gust_ms[:, :] = 14.0
 rw.get_field = lambda points: late
 try:
-    rl = routing.route(*A, *B, weather="show", departure=DEPARTURE, speed_kn=10, draft_m=5.5, hull=COASTER_HULL)
+    rl = routing.route(*A, *B, weather="show", departure=DEPARTURE, speed_kn=10, draft_m=5.5, hull=COASTER_HULL,
+                       time_routing=False)                      # step 3 behaviour (the flag may be on)
     rs = routing.route(*A, *B, weather="show", departure=DEPARTURE, speed_kn=10, draft_m=5.5)
 finally:
     rw.get_field = original_get
@@ -195,6 +197,134 @@ check("the R-WX rules use the timed legs (R-WX-01 sees the rough legs)",
       next(row for row in rep["rows"] if row["id"] == "R-WX-01")["status"] in ("fail", "warn"))
 check("sailboat with the same weather: no timing note (calm times only)",
       rule_checker.check_route(rs)["timing_note"] is None)
+
+print("\n=== step 4: time-dependent routing (developer flag routing.TIME_ROUTING) ===")
+FLAG_ENV = __import__("os").environ.get("WEATHER_TIME_ROUTING") == "1"
+check(f"the flag follows WEATHER_TIME_ROUTING (off unless set to 1; now {routing.TIME_ROUTING})",
+      routing.TIME_ROUTING is FLAG_ENV)
+
+
+def side_field(path, profile, every_km=1.0):
+    """A fake field along `path`: points every km on the line and beside it; profile = [(offset km,
+    wind m/s)], the wind blowing FROM the direction the route heads (head wind), the same each hour."""
+    pts, dirs, speeds = [], [], []
+    km = [tools._to_km(lon, lat) for lat, lon in path]
+    for p, q in zip(km, km[1:]):
+        length = math.dist(p, q)
+        n = max(1, int(length / every_km))
+        ux, uy = (q[0] - p[0]) / length, (q[1] - p[1]) / length
+        head = math.degrees(math.atan2(ux, uy)) % 360
+        for k in range(n):
+            x, y = p[0] + ux * length * k / n, p[1] + uy * length * k / n
+            for off, wind in profile:
+                for side in ((1, -1) if off else (1,)):
+                    lon, lat = routing.to_lonlat(x - uy * off * side, y + ux * off * side)
+                    pts.append((float(lat), float(lon)))
+                    dirs.append(head)
+                    speeds.append(wind)
+    hours = len(FIELD.times)
+    return dataclasses.replace(FIELD, lat=np.array([a for a, _ in pts]), lon=np.array([b for _, b in pts]),
+                               wind_ms=np.repeat(np.array(speeds)[:, None], hours, 1), gust_ms=None, waves_m=None,
+                               wind_dir_deg=np.repeat(np.array(dirs)[:, None], hours, 1), source="fake", note=None)
+
+
+COASTER = dict(speed_kn=10, draft_m=5.5, hull=COASTER_HULL)
+SHIP13 = dict(speed_kn=13, draft_m=12.5, hull=LARGE_HULL)
+
+
+KIEL_FEHMARN = ((54.60, 10.40), (54.60, 11.30))      # deep enough for the large ship (A -> B is not)
+
+
+def both(field, weather="show", trip=(A, B), **kw):
+    """(flag off, flag on) for the trip (default A -> B) with this field."""
+    rw.get_field = lambda points: field
+    try:
+        return (routing.route(*trip[0], *trip[1], weather=weather, departure=DEPARTURE, time_routing=False, **kw),
+                routing.route(*trip[0], *trip[1], weather=weather, departure=DEPARTURE, time_routing=True, **kw))
+    finally:
+        rw.get_field = original_get
+
+
+off, default = both(FIELD, **COASTER)[0], None
+rw.get_field = lambda points: FIELD
+try:
+    default = routing.route(*A, *B, weather="show", departure=DEPARTURE, **COASTER)
+finally:
+    rw.get_field = original_get
+check("flag off: no new keys; without WEATHER_TIME_ROUTING, route() is exactly route(time_routing=False)",
+      "route_mode" not in off and "time_routing" not in off["weather"] and (FLAG_ENV or default == off))
+
+calm_field = dataclasses.replace(FIELD, wind_ms=np.zeros_like(FIELD.wind_ms), waves_m=None, gust_ms=None)
+c_off, c_on = both(calm_field, **COASTER)
+check(f"calm (BN 0), flag on: the same path and ETA as flag off ({c_on['eta_hours']} h), route_mode shortest, "
+      f"{c_on['weather']['fastest']['text']!r}",
+      c_on["path"] == c_off["path"] and c_on["eta_hours"] == c_off["eta_hours"] and c_on["route_mode"] == "shortest"
+      and c_on["weather"]["time_routing"] and c_on["weather"]["fastest"]["saves_min"] == 0)
+
+line = off["path"]
+head_field = side_field(line, [(0, 20.0), (3, 0.0)])                # Bft 8 on the line, calm 3 km beside it
+h_off, h_on = both(head_field, **COASTER)
+f = h_on["weather"]["fastest"]
+check(f"head wind (Bft 8) on the shortest line only, flag on: a different path, route_mode fastest "
+      f"({h_off['distance_km']} -> {h_on['distance_km']} km)",
+      h_on["path"] != h_off["path"] and h_on["route_mode"] == "fastest")
+check(f"... its ETA {h_on['eta_hours']} h < the timed ETA of the shortest path {f['shortest_eta_hours']} h "
+      f"(= flag off {h_off['eta_hours']} h); {f['text']!r}",
+      h_on["eta_hours"] < f["shortest_eta_hours"] and abs(f["shortest_eta_hours"] - h_off["eta_hours"]) < 1e-3
+      and f["saves_min"] > 0 and f["extra_km"] > 0 and f["avoided_wind"] == "head" and not f["corridor_limited"])
+check("... the ETA is the wind-adjusted (step 3) ETA of the final path: legs timed with wind/eta.py, "
+      "start_h increasing, no gaps",
+      h_on["eta_basis"] == "estimated"
+      and all(b["start_h"] > a["start_h"] and abs(a["start_h"] + a["duration_h"] - b["start_h"]) < 1e-4
+              for a, b in zip(h_on["weather"]["legs"], h_on["weather"]["legs"][1:])))
+rep_on = rule_checker.check_route(h_on)
+hard = [row for row in rep_on["rows"] if re.match(r"R-(UKC|ZONE|BUF)-|R-WIND-01", row["id"]) and row["status"] == "fail"]
+check(f"... no hard constraint broken (depth {h_on['min_depth_m']} m >= {h_on['required_depth_m']} m; no fail on "
+      "R-UKC / R-ZONE / R-BUF / R-WIND-01)", not hard and h_on["min_depth_m"] >= h_on["required_depth_m"], hard)
+check("... no step 3 timing note: the route choice saw the arrival-time weather", rep_on["timing_note"] is None)
+ship_line = both(FIELD, trip=KIEL_FEHMARN, **SHIP13)[0]["path"]
+ship_head = side_field(ship_line, [(0, 20.0), (3, 0.0)])
+for name, fld, vessel, kw in (("fixture weather", FIELD, "coaster 10 kn", COASTER),
+                              ("head wind on the line", head_field, "coaster 10 kn", COASTER),
+                              ("fixture weather", FIELD, "large ship 13 kn, Kiel Bay -> Fehmarn Belt",
+                               dict(SHIP13, trip=KIEL_FEHMARN)),
+                              ("head wind on the line", ship_head, "large ship 13 kn, Kiel Bay -> Fehmarn Belt",
+                               dict(SHIP13, trip=KIEL_FEHMARN))):
+    if True:
+        o, n = both(fld, **kw)
+        check(f"never worse ({name}, {vessel}): fastest ETA {n['eta_hours']} h <= flag-off ETA {o['eta_hours']} h "
+              f"(+0.5 min), route_mode {n['route_mode']}", n["eta_hours"] <= o["eta_hours"] + 0.5 / 60)
+for vessel, fld, kw in (("sailboat", head_field, dict(speed_kn=6, draft_m=2.0)),
+                        ("large ship 14 kn (outside Kwon's range)", ship_head,
+                         dict(speed_kn=14, draft_m=12.5, hull=LARGE_HULL, trip=KIEL_FEHMARN))):
+    o, n = both(fld, **kw)
+    check(f"{vessel}, flag on: identical to flag off", o == n and "route_mode" not in n)
+
+late_field = side_field(line, [(0, 20.0), (3, 0.0)])
+rw.get_field = lambda points: late
+try:
+    t_on = routing.route(*A, *B, weather="show", departure=DEPARTURE, time_routing=True, **COASTER)
+finally:
+    rw.get_field = original_get
+check("the step 3 timing-note weather with the flag on: no timing note (time_routing true)",
+      t_on["weather"]["time_routing"] and rule_checker.check_route(t_on)["timing_note"] is None)
+wide = side_field(line, [(0, 20.0)] + [(k, 20.0 - 1.6 * k) for k in range(1, 13)])   # head wind fading over 12 km
+w_off, w_on = both(wide, **COASTER)
+wf = w_on["weather"]["fastest"]
+check(f"head wind fading over 12 km (wider than the {routing.TIME_CORRIDOR_KM:g} km corridor): corridor_limited "
+      f"and the note ({w_on['route_mode']}, saves {wf['saves_min']} min)",
+      wf["corridor_limited"] and "a faster route further away may exist" in w_on["weather"]["note"])
+rw.get_field = lambda points: head_field
+try:
+    e = routing.explain(*A, *B, weather="show", departure=DEPARTURE, time_routing=True, **COASTER)
+finally:
+    rw.get_field = original_get
+trow = e["detour"][-1]
+buffers = next(row for row in e["detour"] if row["step"].startswith("+ safety buffers"))
+check(f"explain(): a breakdown row '{trow['step']}' {trow['extra_text']} ({trow.get('reason')}); the buffer "
+      f"step is by distance ({buffers['distance_km']} km = flag-off {h_off['distance_km']} km)",
+      trow["step"].startswith("+ time-optimal (wind") and "min earlier" in trow["reason"]
+      and abs(buffers["distance_km"] - h_off["distance_km"]) < 0.05)
 
 print("\n=== status at the limits (wind > Bft 6, waves > 1.5 m = too rough) ===")
 for args, expected in [((4, 0.9), "green"), ((5, None), "yellow"), ((4, 1.0), "yellow"), ((6, 1.5), "yellow"),

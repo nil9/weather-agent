@@ -35,6 +35,7 @@ import functools
 import json
 import logging
 import math
+import os
 from dataclasses import dataclass, replace
 from pathlib import Path
 from datetime import datetime
@@ -1186,6 +1187,14 @@ ROUGH_PENALTY = 5.0          # weather-aware route: each km through a rough squa
 # extra, so the search looks for another way; "shared" = within SHARED_KM of the other route.
 AVOID_BAND_KM = 3.0
 SHARED_KM = 2.0
+# Time-dependent routing (wind plan step 4, wind/time_routing.py): a developer setting first
+# (decision 4), off by default; WEATHER_TIME_ROUTING=1 switches it on. It only acts with weather on
+# and a vessel whose speed loss is ESTIMATED (a model, inside its range); otherwise route() is
+# exactly the step 3 route.
+TIME_ROUTING = os.environ.get("WEATHER_TIME_ROUTING") == "1"
+TIME_CORRIDOR_KM = 5.0       # the fastest search stays within this distance of the shortest route
+TIME_SMOOTH_KM = 0.5         # straightening keeps the fastest line within this of its grid path
+FASTEST_MIN_GAIN_MIN = 1.0   # the fastest route replaces today's route only if at least this much faster
 
 
 def _best_line(candidates, rules: Rules, grid: Grid, terms: list, extra_ok=None):
@@ -1285,6 +1294,115 @@ def shared_fraction(path: list[list[float]], other: list[list[float]], within_km
     return float((step * (near[1:] & near[:-1])).sum() / total) if total > 0 else 1.0
 
 
+def _near_path_check(grid: Grid, cells, within_km: float):
+    """Straightened lines of the fastest route stay within within_km of its grid path (squares
+    within that distance of a path square), so straightening removes the grid zigzag but can't
+    pull a wind detour back onto the direct line."""
+    from scipy.ndimage import binary_dilation
+    path = np.zeros(grid.water.shape, dtype=bool)
+    rows, cols = zip(*cells)
+    path[list(rows), list(cols)] = True
+    k = int(math.ceil(within_km / grid.cell_km))
+    yy, xx = np.mgrid[-k:k + 1, -k:k + 1]
+    near = binary_dilation(path, structure=(np.hypot(yy, xx) * grid.cell_km <= within_km + 1e-9))
+    return _rough_segment_check(grid, ~near)          # "not near" squares may not be crossed
+
+
+def _fastest_search(plan: "Plan", start, goal, field, dep, speed_kn: float, limits: dict, hull: dict,
+                    draft_m: float, shortest_path, rough_penalty: float) -> dict:
+    """The fastest chain of squares (wind/time_routing.py) inside the corridor around the
+    shortest route, with the weather of each square at the boat's arrival time."""
+    import time
+    import route_weather as rw
+    from wind import time_routing
+    grid = plan.grid
+    cols = plan.usable.shape[1]
+    allowed = avoid_band(plan, [shortest_path], TIME_CORRIDOR_KM)
+    allowed[start] = allowed[goal] = True
+    flat = allowed.ravel()
+    lookup = rw.cell_lookup(field, lambda cell: _lat_lon(grid.center(divmod(cell, cols))), dep, **limits)
+    g = plan.graph
+    t0 = time.perf_counter()
+    found = time_routing.fastest_cells(g.indptr, g.indices, g.data, cols, grid.cell_km,
+                                       start[0] * cols + start[1], goal[0] * cols + goal[1], speed_kn,
+                                       draft_m, hull, lookup, allowed=flat, rough_penalty=rough_penalty)
+    seconds = time.perf_counter() - t0
+    # On the corridor's edge: a square of the path has a usable neighbour outside the corridor.
+    limited = any(not flat[n] for c in found["cells"] for n in g.indices[g.indptr[c]:g.indptr[c + 1]])
+    return {"cells": [divmod(c, cols) for c in found["cells"]], "arrival_h": found["arrival_h"],
+            "expanded": found["expanded"], "search_s": round(seconds, 2), "corridor_limited": limited}
+
+
+def _fastest_route(plan: "Plan", start, goal, rules: Rules, terms: list, points, timed: dict, weather: str,
+                   weather_info: dict, field, dep, speed_kn: float, limits: dict, hull: dict, draft_m: float,
+                   shortest_path, ends, rough_penalty: float):
+    """Wind plan step 4: the fastest route, if it is at least FASTEST_MIN_GAIN_MIN faster than
+    the usual (step 3) route; all times are wind/eta.py times on the same weather field.
+    Returns (points, timed legs, route_mode) and adds weather_info["time_routing"] / ["fastest"]."""
+    import route_weather as rw
+    grid = plan.grid
+    try:
+        # The search needs the weather beside the route too: the corridor field (as "aware").
+        search_field = field if weather == "aware" else rw.get_field(rw.corridor_points(shortest_path, ends))
+        today_path = [_lat_lon(p) for p in points]
+        today_t = (timed if search_field is field else
+                   rw.timed_legs(today_path, dep, speed_kn, search_field, **limits, hull=hull, draft_m=draft_m))
+        short_t = (today_t if today_path == shortest_path else
+                   rw.timed_legs(shortest_path, dep, speed_kn, search_field, **limits, hull=hull, draft_m=draft_m))
+        found = _fastest_search(plan, start, goal, search_field, dep, speed_kn, limits, hull, draft_m,
+                                shortest_path, rough_penalty if weather == "aware" else 0.0)
+        fast_points = _best_line([found["cells"]], rules, grid, terms,
+                                 extra_ok=_near_path_check(grid, found["cells"], TIME_SMOOTH_KM))
+        fast_t = rw.timed_legs([_lat_lon(p) for p in fast_points], dep, speed_kn, search_field, **limits,
+                               hull=hull, draft_m=draft_m)
+    except rw.RouteWeatherError as exc:
+        raise RouteError(str(exc)) from exc
+    except ValueError as exc:                        # goal not reachable inside the corridor
+        raise RouteError(str(exc)) from exc
+
+    def eta_of(pts, t):
+        return _length(pts) / KM_PER_NM / speed_kn + t["delay_h"]
+    short_pts = [tools._to_km(lon, lat) for lat, lon in shortest_path]
+    today_eta, fast_eta, short_eta = eta_of(points, today_t), eta_of(fast_points, fast_t), eta_of(short_pts, short_t)
+    fast_rough = rw.summarize(fast_t["legs"])["rough_count"]
+    better = (fast_eta <= today_eta - FASTEST_MIN_GAIN_MIN / 60
+              and (weather != "aware" or fast_rough <= rw.summarize(today_t["legs"])["rough_count"]))
+    notes = []
+    if better:
+        points, timed, mode, final_eta = fast_points, fast_t, "fastest", fast_eta
+        weather_info.update({"legs": fast_t["legs"], **rw.summarize(fast_t["legs"]),
+                             "no_forecast_legs": fast_t["beyond"], "calm_rough_count": fast_t["calm_rough_count"]})
+        if weather == "aware":
+            short_red = [g for g in weather_info["shortest"]["legs"] if g["status"] == "red"]
+            weather_info["avoided_rough_legs"] = short_red if fast_rough < len(short_red) else []
+    else:
+        mode, final_eta = "shortest", today_eta
+        notes.append(f"fastest search found no route at least {FASTEST_MIN_GAIN_MIN:g} min faster, "
+                     "so the usual route is kept")
+    if found["corridor_limited"]:
+        notes.append(f"fastest search was limited to {TIME_CORRIDOR_KM:g} km around the shortest route; "
+                     "a faster route further away may exist")
+    slow = [g.get("relative_wind") for g in short_t["legs"] if (g.get("extra_min") or 0) >= 1 and g.get("relative_wind")]
+    saves = round((short_eta - final_eta) * 60, 1)
+    weather_info["time_routing"] = True
+    weather_info["fastest"] = {
+        "saves_min": saves + 0.0, "extra_km": round(_length(points) - _length(short_pts), 2) + 0.0,
+        "shortest_distance_km": round(_length(short_pts), 2), "shortest_eta_hours": round(short_eta, 3),
+        "shortest_eta_text": eta_text(short_eta),
+        "avoided_wind": (max(set(slow), key=slow.count) if slow and mode == "fastest" else None),
+        # the search's own estimate (weather per 0.25 km square); the ETA above is the step 3 timing
+        # (weather per 3 km leg), which decides: the two can differ near a weather boundary
+        "search_eta_hours": round(found["arrival_h"][-1], 3),
+        "expanded": found["expanded"], "search_s": found["search_s"],
+        "corridor_limited": found["corridor_limited"], "corridor_km": TIME_CORRIDOR_KM, "notes": notes,
+        "text": (f"fastest: saves {saves:.0f} min vs shortest (est.)" if mode == "fastest" else
+                 f"fastest search: no route at least {FASTEST_MIN_GAIN_MIN:g} min faster (est.)"),
+    }
+    if notes:
+        weather_info["note"] = "; ".join(([weather_info["note"]] if weather_info.get("note") else []) + notes)
+    return points, timed, mode
+
+
 def _rough_segment_check(grid: Grid, rough: np.ndarray):
     """Straightened lines of the weather-aware route may not cut through rough squares."""
     rows, cols = rough.shape
@@ -1309,8 +1427,11 @@ def route(from_lat: float, from_lon: float, to_lat: float, to_lon: float,
           alternative: bool = True, weather: str = "off", wind_limit_bft: int = None,
           waves_limit_m: float = None, rough_penalty: float = None, wind_farms: str = "block",
           turbine_radius_m: float = TURBINE_RADIUS_M, squat_m: float = 0.0,
-          avoid_paths: list | None = None, avoid_penalty: float = 0.0, hull: dict | None = None) -> dict:
+          avoid_paths: list | None = None, avoid_penalty: float = 0.0, hull: dict | None = None,
+          time_routing: bool | None = None) -> dict:
     """The cheapest water route between two points. Raises RouteError with a clear message.
+    time_routing: the fastest route instead of the shortest (wind plan step 4, an ESTIMATE);
+    None = the developer flag TIME_ROUTING. Only with weather on and an estimated speed loss.
     hull: the vessel profile's hull (voyage.hull_args) for the ESTIMATED speed loss per leg
     (wind/speed_loss.py); shown only, the ETA stays distance / speed (wind plan step 2).
     avoid_paths / avoid_penalty: steps near these routes cost avoid_penalty x their length extra
@@ -1423,6 +1544,14 @@ def route(from_lat: float, from_lon: float, to_lat: float, to_lon: float,
             sh.update({"legs": short_timed["legs"], **rw.summarize(short_timed["legs"]),
                        "eta_text": eta_text(short_km / KM_PER_NM / speed_kn + short_timed["delay_h"]),
                        "eta_estimated": short_timed["basis"] == "estimated"})
+        from wind import time_routing as tr
+        # Not for alternative corridors (avoid_paths): their avoid band would be lost.
+        if ((TIME_ROUTING if time_routing is None else time_routing) and start != goal
+                and not (avoid_paths and avoid_penalty > 0) and tr.active(speed_kn, draft_m, hull)):
+            points, timed, route_mode = _fastest_route(
+                plan, start, goal, rules, terms, points, timed, weather, weather_info, field, dep, speed_kn,
+                limits, hull, draft_m, shortest_path, ends,
+                ROUGH_PENALTY if rough_penalty is None else rough_penalty)
     distance_km = _length(points)
     distance_nm = distance_km / KM_PER_NM
     calm_eta_hours = distance_nm / speed_kn
@@ -1461,6 +1590,8 @@ def route(from_lat: float, from_lon: float, to_lat: float, to_lon: float,
     }
     if weather_info:
         result["weather"] = weather_info
+        if weather_info.get("time_routing"):
+            result["route_mode"] = route_mode
     if with_rules:
         min_depth, where = depths_along(points)
         land_km, _ = _min_along(land_distance(), points)
@@ -1603,7 +1734,7 @@ def explain(from_lat: float, from_lon: float, to_lat: float, to_lon: float,
             weather: str = "off", departure=None, wind_limit_bft: int = None, waves_limit_m: float = None,
             rough_penalty: float = None, wind_farms: str = "block", turbine_radius_m: float = TURBINE_RADIUS_M,
             squat_m: float = 0.0, avoid_paths: list | None = None, avoid_penalty: float = 0.0,
-            hull: dict | None = None) -> dict:
+            hull: dict | None = None, time_routing: bool | None = None) -> dict:
     """The route plus a detour breakdown, all computed in code: the same trip with the rules
     added one by one (land only -> + depth -> + zones -> + buffers). Steps within +-NOISE_KM
     are shown as "≈ 0 km (grid rounding)"; adding a rule can't really make a route shorter."""
@@ -1627,7 +1758,7 @@ def explain(from_lat: float, from_lon: float, to_lat: float, to_lon: float,
     wx = dict(departure=departure, wind_limit_bft=wind_limit_bft, waves_limit_m=waves_limit_m,
               rough_penalty=rough_penalty, hull=hull)       # hull: only the estimated loss on the legs
     final = route(from_lat, from_lon, to_lat, to_lon, speed_kn, cell_km, rules=full, weather=weather, **wx, **common,
-                  avoid_paths=avoid_paths, avoid_penalty=avoid_penalty)
+                  avoid_paths=avoid_paths, avoid_penalty=avoid_penalty, time_routing=time_routing)
     corridor = bool(avoid_paths and avoid_penalty)
     # Every step starts and ends at the FINAL route's snapped points (usable under all rules,
     # since each step only adds rules), so the steps compare the same trip.
@@ -1636,7 +1767,7 @@ def explain(from_lat: float, from_lon: float, to_lat: float, to_lon: float,
     for name, rules in stages:
         try:
             r = route(s_lat, s_lon, e_lat, e_lon, speed_kn, cell_km, rules=rules, alternative=False, **common)
-            if rules == full and weather != "aware" and not corridor:
+            if rules == full and weather != "aware" and not corridor and final.get("route_mode") != "fastest":
                 r = final
         except RouteError as exc:
             rows.append({"step": name, "distance_km": None, "extra_km": None, "extra_text": None,
@@ -1717,7 +1848,17 @@ def explain(from_lat: float, from_lon: float, to_lat: float, to_lon: float,
                      "noise": abs(extra) < NOISE_KM, "reason": "a corridor chosen in the candidates table, "
                      "not the shortest way" + (f" (via {', '.join(final['via'])})" if final.get("via") else "")})
 
-    if weather == "aware" and previous is not None:
+    fastest = final.get("route_mode") == "fastest"
+    if fastest and previous is not None:
+        # Wind plan step 4: the fastest route (wind/time_routing.py) vs. the shortest route with all rules.
+        extra = round(final["distance_km"] - previous["distance_km"], 2)
+        f = final["weather"]["fastest"]
+        rows.append({"step": "+ time-optimal (wind" + (", rough legs cost extra" if weather == "aware" else "") + ")",
+                     "distance_km": final["distance_km"], "extra_km": extra, "extra_text": _extra_text(extra),
+                     "noise": abs(extra) < NOISE_KM,
+                     "reason": f"arrives about {f['saves_min']:.0f} min earlier than the shortest route (est.)"})
+
+    if weather == "aware" and previous is not None and not fastest:
         # 5th step: the weather-aware route vs. the shortest route with all other rules.
         extra = round(final["distance_km"] - previous["distance_km"], 2)
         wi = final["weather"]

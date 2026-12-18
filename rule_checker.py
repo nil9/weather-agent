@@ -384,9 +384,10 @@ def _speed_loss_row(r: dict, result: dict) -> dict:
 
 def timing_note(result: dict) -> str | None:
     """A code-built note when the wind-adjusted timing puts more legs in rough weather than the
-    calm-speed timing the route choice used (wind plan step 3; step 4 will route on time)."""
+    calm-speed timing the route choice used (wind plan step 3). None with time-dependent routing
+    (step 4, weather.time_routing): then the route choice saw the weather at the arrival times."""
     w = result.get("weather") or {}
-    if w.get("calm_rough_count") is None or result.get("eta_basis") != "estimated":
+    if w.get("calm_rough_count") is None or result.get("eta_basis") != "estimated" or w.get("time_routing"):
         return None
     extra = (w.get("rough_count") or 0) - w["calm_rough_count"]
     if extra <= 0:

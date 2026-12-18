@@ -367,6 +367,35 @@ def lookup_from(field: Field, wind_limit_bft: int = ROUGH_WIND_BFT, waves_limit_
     return at
 
 
+def cell_lookup(field: Field, cell_latlon, departure: pd.Timestamp,
+                wind_limit_bft: int = ROUGH_WIND_BFT, waves_limit_m: float = ROUGH_WAVES_M):
+    """The weather lookup for wind/time_routing.py: (grid square, hours after departure) -> the
+    weather of the square's nearest field point at the nearest forecast hour, with "bn" and
+    "rough" (wind above the limit or waves above the limit, as routing._rough_squares); None
+    after the end of the forecast. cell_latlon(cell) -> (lat, lon) of the square's centre.
+    Cached: the nearest point once per square, one dict per (field point, hour), so the search
+    reuses its speed for every square with the same weather. Reads the field in memory only."""
+    offset = (departure - field.times[0]) / pd.Timedelta(hours=1)
+    last = len(field.times) - 1
+    point_of, by_point = {}, {}
+
+    def at(cell, t):
+        h_float = offset + t
+        if h_float > last + 0.5:
+            return None
+        h = min(max(int(round(h_float)), 0), last)
+        i = point_of.get(cell)
+        if i is None:
+            lat, lon = cell_latlon(cell)
+            i = point_of[cell] = int(field.nearest([lat], [lon])[0])
+        w = by_point.get((i, h))
+        if w is None:
+            w = _weather_at(field, i, h, wind_limit_bft, waves_limit_m)
+            w = by_point[(i, h)] = {**w, "bn": w["wind_bft"], "rough": w["status"] == "red"}
+        return w
+    return at
+
+
 def timed_legs(path: list[list[float]], departure: pd.Timestamp, speed_kn: float, field: Field,
                wind_limit_bft: int = ROUGH_WIND_BFT, waves_limit_m: float = ROUGH_WAVES_M,
                leg_km: float = LEG_KM, hull: dict | None = None, draft_m: float | None = None) -> dict:

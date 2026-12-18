@@ -34,6 +34,7 @@ CANDIDATES = [
     ("safest", "Safest (weather-aware, full buffers, all zones avoided)",
      {"weather": "aware", "passages": False, "zones": "block", "wind_farms": "block"}),
 ]
+FASTEST_LABEL = "fastest with wind"     # added to a candidate's label when it is a fastest route (step 4)
 SAME_KM = 0.1                       # candidates this close in length, via the same places, are duplicates
 RULE_KEYS = ("air_draught_m", "gust_limit_bft", "profile")     # settings only the rule checker uses
 PLANNING_KEYS = ("departure_window_h",)                        # settings only the agents use (agents/)
@@ -128,6 +129,8 @@ def summarize(kind: str, label: str, r: dict) -> dict:
         "eta_estimated": r.get("eta_basis") == "estimated",
         "calm_eta_text": routing.eta_text(r["calm_eta_hours"]) if r.get("calm_eta_hours") is not None else r["eta_text"],
         "wind_delay_min": r.get("wind_delay_min"),
+        # time-dependent routing (step 4, developer flag): only when it ran
+        **({"route_mode": r["route_mode"], "fastest_text": w["fastest"]["text"]} if "route_mode" in r else {}),
         "worst_wind_bft": top["wind_bft"] if top else None,
         "worst_wind_at": f"{top['time_utc'][11:16]} UTC (leg {top['leg']})" if top else None,
         "worst_gust_bft": max(gusts) if gusts else None, "worst_waves_m": max(waves) if waves else None,
@@ -180,6 +183,22 @@ def compare(best: dict, other: dict) -> str:
     return f"{name}: shorter ({best['distance_km']} km vs {other['distance_km']} km)"
 
 
+def _with_time_routing(kind: str, overrides: dict) -> dict:
+    """With the developer flag routing.TIME_ROUTING on (wind plan step 4), the "shortest"
+    candidate stays the shortest route; the weather-aware ones may become fastest routes.
+    Flag off: the overrides unchanged."""
+    if routing.TIME_ROUTING and kind == "shortest":
+        return {**overrides, "time_routing": False}
+    return overrides
+
+
+def fastest_label(label: str, r: dict) -> str:
+    """'Balanced (weather-aware)' -> 'Balanced (weather-aware, fastest with wind)' for a fastest route."""
+    if r.get("route_mode") != "fastest":
+        return label
+    return label[:-1] + f", {FASTEST_LABEL})" if label.endswith(")") else f"{label} ({FASTEST_LABEL})"
+
+
 def candidates(from_lat, from_lon, to_lat, to_lon, settings: dict):
     """Yield progress events: {"type": "candidate", ...} per candidate (a duplicate says which
     one it equals, a failed one says why), then {"type": "result", "candidates": [...the
@@ -190,11 +209,11 @@ def candidates(from_lat, from_lon, to_lat, to_lon, settings: dict):
     for i, (kind, label, overrides) in enumerate(CANDIDATES, 1):
         head = {"type": "candidate", "kind": kind, "label": label, "index": i, "of": len(CANDIDATES)}
         try:
-            r = checked_route(from_lat, from_lon, to_lat, to_lon, {**settings, **overrides})
+            r = checked_route(from_lat, from_lon, to_lat, to_lon, {**settings, **_with_time_routing(kind, overrides)})
         except routing.RouteError as exc:
             row = {"kind": kind, "label": label, "error": str(exc), "short": exc.short}
         else:
-            c = summarize(kind, label, r)
+            c = summarize(kind, fastest_label(label, r), r)
             dup = _duplicate(c, found)
             if dup:
                 dup_label = next(o["label"] for o in found if o["kind"] == dup)
@@ -265,7 +284,7 @@ def candidate_settings(kind: str, settings: dict, points: list | None = None) ->
     overrides = next((o for k, _, o in CANDIDATES if k == kind), None)
     if overrides is None:
         raise routing.RouteError(f"Unknown candidate {kind!r}; known: {[k for k, _, _ in CANDIDATES] + list(CORRIDOR_KINDS)}")
-    return {**settings, **overrides}
+    return {**settings, **_with_time_routing(kind, overrides)}
 
 
 def candidate_label(kind: str, points: list, settings: dict) -> str:

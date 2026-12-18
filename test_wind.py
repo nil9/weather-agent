@@ -297,5 +297,106 @@ check("BN 8 head: the capped legs keep capped: true and use 50 % (V_eff 5 kn)",
       all(g["capped"] and g["v_eff_kn"] == 5.0 and close(g["duration_h"], 3.0 / (5 * 1.852), 1e-12) for g in cap["legs"]))
 check("the input legs are not changed", "start" not in LEGS[0] and "timing" not in LEGS[0])
 
+# --- Step 4: time-dependent routing (wind/time_routing.py), small synthetic grids ----------------
+print("\n=== time_routing.py: fastest_cells on a small grid (1 km squares, coaster 10 kn) ===")
+import numpy as np                                                                  # noqa: E402
+from scipy.sparse import csr_matrix                                                 # noqa: E402
+from scipy.sparse.csgraph import dijkstra                                           # noqa: E402
+from wind import time_routing as tr                                                 # noqa: E402
+
+ROWS, COLS, CELL = 3, 5, 1.0
+V0, DRAFT = 10, 5.5
+
+
+def grid_graph(blocked=(), penalty=(), factor=10.0):
+    """8-neighbour steps between free squares; weight = km (x (1 + factor) INTO a penalty square,
+    like routing._plan)."""
+    src, dst, w = [], [], []
+    for r in range(ROWS):
+        for c in range(COLS):
+            for dr in (-1, 0, 1):
+                for dc in (-1, 0, 1):
+                    rr, cc = r + dr, c + dc
+                    if (dr or dc) and 0 <= rr < ROWS and 0 <= cc < COLS and (r, c) not in blocked and (rr, cc) not in blocked:
+                        km = CELL * math.hypot(dr, dc)
+                        src.append(r * COLS + c)
+                        dst.append(rr * COLS + cc)
+                        w.append(km * (1 + factor * ((rr, cc) in penalty)))
+    return csr_matrix((w, (src, dst)), shape=(ROWS * COLS, ROWS * COLS))
+
+
+def cell(r, c):
+    return r * COLS + c
+
+
+SLOW = {"bn": 8, "wind_dir_deg": 90, "rough": False}            # Bft 8 from the east: head wind going east
+MIDDLE = {cell(1, 1), cell(1, 2), cell(1, 3)}
+START, GOAL = cell(1, 0), cell(1, 4)
+
+
+def search(graph, lookup, **kw):
+    return tr.fastest_cells(graph.indptr, graph.indices, graph.data, COLS, CELL, START, GOAL, V0, DRAFT, COASTER,
+                            lookup, **kw)
+
+
+g = grid_graph()
+calm = search(g, lambda c, t: None)
+dist = dijkstra(g, indices=START)
+check(f"no weather: time = distance Dijkstra / V0 ({calm['hours']:.4f} h = {dist[GOAL]:.0f} km / 18.52 km/h), "
+      "the direct line", close(calm["hours"], dist[GOAL] / (V0 * 1.852), 1e-12)
+      and calm["cells"] == [cell(1, c) for c in range(5)])
+check("arrival times strictly increase along the path, the last one is the total",
+      all(b > a for a, b in zip(calm["arrival_h"], calm["arrival_h"][1:])) and calm["arrival_h"][-1] == calm["hours"])
+slow = search(g, lambda c, t: SLOW if c in MIDDLE else None)
+check(f"head wind (Bft 8) on the middle squares: the path goes around ({len(slow['cells'])} squares, "
+      f"{slow['hours']:.3f} h)", not MIDDLE & set(slow["cells"]) and slow["hours"] < 4 / (V0 * 1.852) * 2)
+straight_slow = sum(tr.step_hours(1.0, 90, SLOW, V0, DRAFT, COASTER)[0] for _ in range(3)) + 1 / (V0 * 1.852)
+check(f"... because going around is faster than the slow line ({slow['hours']:.3f} h < {straight_slow:.3f} h)",
+      slow["hours"] < straight_slow)
+
+
+def before_10(dep_hour):
+    """Slow on the middle squares only before 10:00 (departure at dep_hour, t = hours after it)."""
+    return lambda c, t: SLOW if c in MIDDLE and dep_hour + t < 10 else None
+
+
+at9, at10 = search(g, before_10(9.0)), search(g, before_10(10.0))
+check("slow only before 10:00: departing 09:00 goes around, departing 10:00 uses the direct line "
+      "(a later departure changes the path)", MIDDLE & set(at10["cells"]) == MIDDLE and not MIDDLE & set(at9["cells"]))
+near = search(g, before_10(9.95))
+check(f"departing 09:57: the boat reaches the middle squares after 10:00 and uses them "
+      f"(arrives {9.95 + near['arrival_h'][1]:.3f} h)", MIDDLE <= set(near["cells"]))
+allowed = [r == 1 for r in range(ROWS) for _ in range(COLS)]
+forced = search(g, lambda c, t: SLOW if c in MIDDLE else None, allowed=allowed)
+check("allowed (a corridor): only row 1 allowed, so the path goes through the slow squares",
+      forced["cells"] == [cell(1, c) for c in range(5)] and forced["hours"] > slow["hours"])
+try:
+    search(grid_graph(blocked={(r, 2) for r in range(ROWS)}), lambda c, t: None)
+    check("an unreachable goal raises a clear error", False, "no error")
+except ValueError as exc:
+    check(f"an unreachable goal raises a clear error ({exc})", "No water route" in str(exc))
+pen = search(grid_graph(penalty={(1, 1), (1, 2), (1, 3)}), lambda c, t: None)
+check("a penalty zone (factor 10) is avoided as in distance mode (the factor applies to time)",
+      not MIDDLE & set(pen["cells"]) and close(pen["hours"], (2 * math.sqrt(2) + 2) / (V0 * 1.852), 1e-9))
+check("its hours are the REAL travel time (the penalty only orders the search)",
+      close(pen["hours"], pen["arrival_h"][-1], 0))
+
+print("\n=== time_routing.py: step_hours and active ===")
+WIND6 = {"bn": 6, "wind_dir_deg": 90}
+head_h, head_v = tr.step_hours(1.0, 90, WIND6, V0, DRAFT, COASTER)
+tail_h, tail_v = tr.step_hours(1.0, 270, WIND6, V0, DRAFT, COASTER)
+check(f"step_hours: head wind slower than tail wind ({head_v:.2f} kn vs {tail_v:.2f} kn)",
+      head_h > tail_h and head_v < tail_v < V0 + 1e-9)
+check("step_hours: head wind speed = Kwon's V_eff at BN 6, β 0 (via speed_loss())",
+      close(head_v, sl.speed_loss(6, 0, V0, DRAFT, COASTER)["v_eff_kn"], 1e-12))
+check("step_hours: no weather, no direction, no model or outside the range -> V0",
+      tr.step_hours(1.0, 90, None, V0, DRAFT, COASTER)[1] == V0
+      and tr.step_hours(1.0, 90, {"bn": 6, "wind_dir_deg": None}, V0, DRAFT, COASTER)[1] == V0
+      and tr.step_hours(1.0, 90, WIND6, V0, DRAFT, {"speed_loss_model": "none"})[1] == V0
+      and tr.step_hours(1.0, 90, WIND6, 14, 12.5, LARGE)[1] == 14)
+check("active(): coaster 10 kn yes; no model, no profile, large ship 14 kn (outside Kwon's range) no",
+      tr.active(10, 5.5, COASTER) and tr.active(13, 12.5, LARGE) and not tr.active(14, 12.5, LARGE)
+      and not tr.active(6, 2.0, {"speed_loss_model": "none"}) and not tr.active(10, 5.5, None))
+
 print(f"\n{'all passed' if not failures else f'{failures} FAILED'}")
 sys.exit(1 if failures else 0)

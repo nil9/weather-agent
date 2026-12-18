@@ -996,6 +996,26 @@ def test_code(cases) -> int:
                 "legs": [{**g, "loss_status": "outside_range"} for g in co_info["legs"]]}
     check("outside Kwon's range: '... at this speed (outside Kwon's range).'",
           chat.wind_effect_sentence(out_info) == "Wind effect not modelled for this vessel at this speed (outside Kwon's range).")
+    # Fastest route (wind plan step 4, developer flag): one code-built sentence, tool numbers only
+    fast_info = {"route_mode": "fastest", "fastest": {"saves_min": 18.4, "extra_km": 12.3, "avoided_wind": "head",
+                                                      "corridor_limited": False, "corridor_km": 5.0}}
+    fsent = chat.fastest_sentence(fast_info)
+    fnums = set(re.findall(r"\d+(?:\.\d+)?", fsent))
+    check(f"fastest sentence, numbers from the tool only: {fsent!r}",
+          fsent == "Fastest route (est.): 12.3 km longer, but avoids head wind on the shortest route and arrives "
+                   "about 18 min earlier." and fnums <= {"12.3", "18"}, fnums)
+    same = chat.fastest_sentence({"route_mode": "fastest", "fastest": {**fast_info["fastest"], "extra_km": 0.04,
+                                                                       "avoided_wind": None, "corridor_limited": True}})
+    check(f"... about the same length, no wind label, corridor note: {same!r}",
+          same.startswith("Fastest route (est.): about the same length, arrives about 18 min earlier.")
+          and "limited to 5 km around the shortest route" in same)
+    check("... no faster route: says so; the search did not run (no route_mode, e.g. the sailboat): no sentence",
+          chat.fastest_sentence({"route_mode": "shortest", "fastest": fast_info["fastest"]}).startswith(
+              "Fastest-route search (est.): no route at least 1 min faster")
+          and chat.fastest_sentence(p_info) is None and "route_mode" not in p_info and "fastest" not in p_info)
+    check("... the route-weather and why-route answers include it",
+          fsent in chat.route_weather_answer({**co_info, **fast_info})
+          and fsent in chat.why_route_answer({**json.loads(chat.route_tool(chat.with_candidate(ROUTE))()), **fast_info}))
     desc = chat.ROUTE_WEATHER_SPEC["function"]["description"]
     check("the route-weather tool spec marks its boundary (depth / zones / distance / detour -> "
           "get_route_explanation) and keeps the estimate wording",

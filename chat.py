@@ -654,6 +654,9 @@ def route_weather_answer(info: dict, question: str = "") -> str:
     wind_sentence = wind_effect_sentence(info)
     if wind_sentence:
         parts.append(wind_sentence)
+    fastest = fastest_sentence(info)
+    if fastest:
+        parts.append(fastest)
     if beyond:
         parts.append(f"No forecast for the last {len(beyond)} legs (legs {beyond[0]['leg']}–{beyond[-1]['leg']}, "
                      f"from {_time(beyond[0]['time_utc'])} UTC): the forecast ends "
@@ -916,6 +919,8 @@ def route_weather_tool(route: dict, departure: str | None = None):
                 "arrival_utc": (routing._departure(w["departure_utc"])
                                 + pd.Timedelta(hours=r["eta_hours"])).strftime("%Y-%m-%dT%H:%MZ"),
                 "profile": route.get("profile"),
+                # the fastest route (wind plan step 4, developer flag): only when that search ran
+                **({"route_mode": r["route_mode"], "fastest": w["fastest"]} if "route_mode" in r else {}),
                 "worst": w["worst"], "rough_legs": w["rough_legs"], "limits": w["limits"],
                 "no_forecast_legs": [{k: g[k] for k in ("leg", "time_utc", "lat", "lon")}
                                      for g in w.get("no_forecast_legs") or []],
@@ -941,11 +946,37 @@ ROUTE_WEATHER_SPEC = tools._spec(
     "detour: those come from get_route_explanation.")
 
 
+def fastest_sentence(info: dict) -> str | None:
+    """Why the route is the fastest one (wind plan step 4), in one code-built sentence with the
+    tool's numbers only: "Fastest route (est.): 12 km longer, but avoids head wind on the shortest
+    route and arrives about 18 min earlier." None when the fastest search did not run."""
+    mode, f = info.get("route_mode"), info.get("fastest")
+    if not mode or not f:
+        return None
+    if mode != "fastest":
+        text = (f"Fastest-route search (est.): no route at least {routing.FASTEST_MIN_GAIN_MIN:g} min "
+                "faster than this one.")
+    else:
+        extra = f["extra_km"]
+        avoids = f"avoids {f['avoided_wind']} wind on the shortest route and " if f.get("avoided_wind") else ""
+        if extra >= 0.1:
+            text = f"Fastest route (est.): {extra:g} km longer, but {avoids}arrives about {f['saves_min']:.0f} min earlier."
+        else:
+            text = f"Fastest route (est.): about the same length, {avoids}arrives about {f['saves_min']:.0f} min earlier."
+    if f.get("corridor_limited"):
+        text += (f" The search was limited to {f['corridor_km']:g} km around the shortest route; a faster route "
+                 "further away may exist.")
+    return text
+
+
 def why_route_answer(facts: dict) -> str:
     """The answer to "why this route?", built entirely in code from get_route_explanation:
     the main reason, every step with a real extra (> NOISE_KM), a narrow-passage warning,
     minimum depth, distance and ETA, then "Not for navigation."."""
     parts = [facts["main_reason_sentence"]]
+    fastest = fastest_sentence(facts)
+    if fastest:
+        parts.append(fastest)
     steps = [row for row in facts["detour_breakdown"][1:]
              if row["extra_km_from_this_step"] is not None and row["extra_km_from_this_step"] >= routing.NOISE_KM]
     if steps:
@@ -1545,6 +1576,9 @@ def route_tool(route: dict):
             "main_reason_sentence": e["main_reason_sentence"],
             "zones_of_the_largest_detour_step": e["main_zones"],
             "note": e["note"],
+            # the fastest route (wind plan step 4, developer flag): only when that search ran
+            **({"route_mode": e["route"]["route_mode"], "fastest": e["route"]["weather"]["fastest"]}
+               if "route_mode" in e["route"] else {}),
         }
     return tools._as_json(get_route_explanation)
 
